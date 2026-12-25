@@ -152,8 +152,8 @@ enum ReminderManager {
     /// Google Maps transit directions URL, station names
     /// percent-encoded. Nil when either station is blank.
     static func mapsURL(homeStation: String, workStation: String) -> URL? {
-        let home = homeStation.trimmingCharacters(in: .whitespaces)
-        let work = workStation.trimmingCharacters(in: .whitespaces)
+        let home = TransitService.stationAddress(homeStation)
+        let work = TransitService.stationAddress(workStation)
         guard !home.isEmpty, !work.isEmpty else { return nil }
         // urlQueryAllowed still permits &, = and +, which would break
         // the query if a station name contained them.
@@ -315,18 +315,20 @@ enum ReminderManager {
               !homeStation.isEmpty,
               !workplace.workStation.trimmingCharacters(in: .whitespaces).isEmpty
         else { return nil }
+        let workStation = workplace.workStation
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         // Real-time Google Maps plan when cached (API key set);
         // otherwise travel-minutes fallback (needs travelMinutes > 0).
         let plan = TransitService.cachedPlan(shiftID: shift.id,
-                                             shiftStart: shift.start)
+                                             shiftStart: shift.start,
+                                             workStation: workStation,
+                                             bufferMinutes: workplace.bufferMinutes)
         guard let leaveByDate = plan?.leaveBy
                 ?? leaveBy(shift: shift, workplace: workplace)
         else { return nil }
         let fire = leaveByDate.addingTimeInterval(-Double(leaveHomeLeadMinutes) * 60)
         guard fire > now else { return nil }
 
-        let workStation = workplace.workStation
-            .trimmingCharacters(in: .whitespaces)
         var userInfo: [String: Any] = ["shiftID": shift.id.uuidString]
         if let url = mapsURL(homeStation: homeStation, workStation: workStation) {
             userInfo[mapsURLUserInfoKey] = url.absoluteString

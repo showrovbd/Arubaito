@@ -574,20 +574,9 @@ struct WorkplaceEditorView: View {
         place.bufferMinutes = min(max(bufferMinutes, 0), 120)
         try? modelContext.save()
         if existing == nil { onCreate?(place) }
-        // Commute/payday may have changed: rebuild reminders. A brand
-        // new workplace may not be in the @Query results yet.
-        let places = workplaces.contains { $0.id == place.id }
-            ? workplaces : workplaces + [place]
-        ReminderManager.reschedule(shifts: shifts, workplaces: places)
-        // Work station may have changed: refetch real-time plans,
-        // then reschedule with the fresh leave-by times.
-        let currentShifts = shifts
-        Task {
-            if await TransitService.refreshUpcoming(shifts: currentShifts) {
-                ReminderManager.reschedule(shifts: currentShifts,
-                                           workplaces: places)
-            }
-        }
+        // Commute/payday may have changed: rebuild reminders, widget
+        // snapshot, and real-time train plans.
+        SnapshotRefresher.syncAfterChange(in: modelContext)
         dismiss()
     }
 }

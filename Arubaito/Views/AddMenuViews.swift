@@ -1,17 +1,247 @@
 import SwiftUI
 import SwiftData
 
+// MARK: - Shared weekly repeat helpers (pure values only)
+
+/// Duration preset for repeating a weekly fixed shift schedule.
+enum RepeatDuration: String, CaseIterable, Identifiable {
+    case thisMonth
+    case nextMonth
+    case oneMonth
+    case threeMonths
+    case sixMonths
+    case oneYear
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thisMonth: return L.t("This month", "এই মাস")
+        case .nextMonth: return L.t("Next month", "পরের মাস")
+        case .oneMonth: return L.t("1 month", "১ মাস")
+        case .threeMonths: return L.t("3 months", "৩ মাস")
+        case .sixMonths: return L.t("6 months", "৬ মাস")
+        case .oneYear: return L.t("1 year", "১ বছর")
+        case .custom: return L.t("Custom date", "নিজের তারিখ")
+        }
+    }
+
+    /// Inclusive (start, end) day range for this preset relative to `anchorDay`.
+    func dateRange(from anchorDay: Date, customEnd: Date) -> (start: Date, end: Date) {
+        let cal = Calendar.current
+        let base = cal.startOfDay(for: anchorDay)
+        switch self {
+        case .thisMonth:
+            let end = cal.date(byAdding: DateComponents(month: 1, day: -1),
+                               to: cal.startOfMonth(for: base)) ?? base
+            return (base, max(base, end))
+        case .nextMonth:
+            let thisStart = cal.startOfMonth(for: base)
+            let nextStart = cal.date(byAdding: .month, value: 1, to: thisStart) ?? base
+            let nextEnd = cal.date(byAdding: DateComponents(month: 1, day: -1),
+                                   to: nextStart) ?? nextStart
+            return (nextStart, max(nextStart, nextEnd))
+        case .oneMonth:
+            let end = cal.date(byAdding: DateComponents(month: 1, day: -1),
+                               to: base) ?? base
+            return (base, max(base, end))
+        case .threeMonths:
+            let end = cal.date(byAdding: DateComponents(month: 3, day: -1),
+                               to: base) ?? base
+            return (base, max(base, end))
+        case .sixMonths:
+            let end = cal.date(byAdding: DateComponents(month: 6, day: -1),
+                               to: base) ?? base
+            return (base, max(base, end))
+        case .oneYear:
+            let end = cal.date(byAdding: DateComponents(year: 1, day: -1),
+                               to: base) ?? base
+            return (base, max(base, end))
+        case .custom:
+            let end = cal.startOfDay(for: customEnd)
+            return (base, max(base, end))
+        }
+    }
+}
+
+/// Pure-value plan for generating repeated weekly shifts without duplicates.
+struct RepeatPlan {
+    let shiftTimes: [(start: Date, end: Date)]
+    let skippedCount: Int
+    let capped: Bool
+}
+
+enum RecurringShiftHelper {
+    /// Hard cap so a huge date range can't create thousands of shifts.
+    static let maxGeneratedShifts = 366
+
+    static func weekdayShortName(_ weekday: Int) -> String {
+        switch weekday {
+        case 1: return L.t("Sun", "রবি")
+        case 2: return L.t("Mon", "সোম")
+        case 3: return L.t("Tue", "মঙ্গল")
+        case 4: return L.t("Wed", "বুধ")
+        case 5: return L.t("Thu", "বৃহ")
+        case 6: return L.t("Fri", "শুক্র")
+        case 7: return L.t("Sat", "শনি")
+        default: return ""
+        }
+    }
+
+    static func makeShiftInterval(on day: Date,
+                                  startHour: Int, startMinute: Int,
+                                  endHour: Int, endMinute: Int) -> (start: Date, end: Date) {
+        let cal = Calendar.current
+        let start = cal.date(bySettingHour: startHour, minute: startMinute,
+                             second: 0, of: day) ?? day
+        var end = cal.date(bySettingHour: endHour, minute: endMinute,
+                           second: 0, of: day) ?? day
+        if end <= start {
+            end = cal.date(byAdding: .day, value: 1, to: end) ?? end
+        }
+        return (start, end)
+    }
+
+    private static func duplicateKey(workplaceID: UUID?, start: Date, end: Date) -> String {
+        let s = Int(start.timeIntervalSince1970.rounded())
+        let e = Int(end.timeIntervalSince1970.rounded())
+        return "\(workplaceID?.uuidString ?? "spot")|\(s)|\(e)"
+    }
+
+    static func buildPlan(
+        rangeStart: Date,
+        rangeEnd: Date,
+        weekdays: Set<Int>,
+        startHour: Int, startMinute: Int,
+        endHour: Int, endMinute: Int,
+        workplaceID: UUID?,
+        existingShifts: [Shift],
+        skipExisting: Bool
+    ) -> RepeatPlan {
+        guard !weekdays.isEmpty else {
+            return RepeatPlan(shiftTimes: [], skippedCount: 0, capped: false)
+        }
+        var existingKeys = Set<String>()
+        if skipExisting {
+            existingKeys.reserveCapacity(existingShifts.count)
+            for shift in existingShifts {
+                existingKeys.insert(duplicateKey(
+                    workplaceID: shift.workplace?.id,
+                    start: shift.start,
+                    end: shift.end))
+            }
+        }
+        let cal = Calendar.current
+        var times: [(start: Date, end: Date)] = []
+        var skipped = 0
+        var capped = false
+        var cursor = cal.startOfDay(for: rangeStart)
+        let last = cal.startOfDay(for: rangeEnd)
+        while cursor <= last {
+            if weekdays.contains(cal.component(.weekday, from: cursor)) {
+                let interval = makeShiftInterval(
+                    on: cursor,
+                    startHour: startHour, startMinute: startMinute,
+                    endHour: endHour, endMinute: endMinute)
+                let key = duplicateKey(
+                    workplaceID: workplaceID,
+                    start: interval.start,
+                    end: interval.end)
+                if skipExisting && existingKeys.contains(key) {
+                    skipped += 1
+                } else {
+                    if times.count >= maxGeneratedShifts {
+                        capped = true
+                        break
+                    }
+                    times.append(interval)
+                }
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return RepeatPlan(shiftTimes: times, skippedCount: skipped, capped: capped)
+    }
+
+    /// Pure-value total pay preview — never creates draft @Model objects.
+    static func totalPreviewPay(
+        plan: RepeatPlan,
+        breakMinutes: Int,
+        isPaidLeave: Bool,
+        workplace: Workplace?,
+        adjustment: Double,
+        manualPayEnabled: Bool,
+        manualPay: Double,
+        spotAmount: Double
+    ) -> Double {
+        plan.shiftTimes.reduce(0) { sum, interval in
+            if manualPayEnabled {
+                return sum + manualPay + adjustment
+            }
+            guard let workplace else {
+                return sum + spotAmount + adjustment
+            }
+            return sum + WageCalculator.shiftPay(
+                start: interval.start, end: interval.end,
+                breakMinutes: breakMinutes,
+                isPaidLeave: isPaidLeave,
+                workplace: workplace) + adjustment
+        }
+    }
+
+    static func totalPaidHours(plan: RepeatPlan, breakMinutes: Int) -> Double {
+        plan.shiftTimes.reduce(0) { sum, interval in
+            let minutes = max(0, Int(interval.end.timeIntervalSince(interval.start) / 60) - breakMinutes)
+            return sum + Double(minutes) / 60
+        }
+    }
+}
+
+/// Reusable 7-day pill selector (Sun–Sat).
+struct WeekdayToggleRow: View {
+    @Binding var weekdays: Set<Int>
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(1...7, id: \.self) { day in
+                let selected = weekdays.contains(day)
+                Button {
+                    if selected { weekdays.remove(day) }
+                    else { weekdays.insert(day) }
+                    Haptics.selection()
+                } label: {
+                    Text(RecurringShiftHelper.weekdayShortName(day))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(
+                            selected ? DS.accent : DS.pageBackground))
+                        .foregroundStyle(selected ? DS.accentInk : .primary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 // MARK: - Recurring shifts
 
-/// Create the same shift on selected weekdays across a date range.
+/// Create the same fixed weekly shift across a month or custom date range.
 struct RecurringShiftView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
+    @Query(sort: \Shift.start) private var allShifts: [Shift]
+    @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
+    @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
 
     @State private var workplace: Workplace?
+    @State private var duration: RepeatDuration = .thisMonth
     @State private var startDate = Date()
-    @State private var endDate = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+    @State private var customEndDate = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
     @State private var weekdays: Set<Int> = [2, 4, 6] // Mon Wed Fri
     @State private var startHour = 17
     @State private var startMinute = 0
@@ -19,37 +249,36 @@ struct RecurringShiftView: View {
     @State private var endMinute = 0
     @State private var breakMinutes = 0
     @State private var label: ShiftLabel = .none
+    @State private var memo = ""
+    @State private var skipExisting = true
     @State private var didCreate = false
 
-    private let weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    private var activeRange: (start: Date, end: Date) {
+        duration.dateRange(from: startDate, customEnd: customEndDate)
+    }
 
-    /// Hard cap so a huge date range can't create thousands of shifts.
-    static let maxGeneratedShifts = 366
-
-    private var generatedDays: [Date] {
-        let cal = Calendar.current
-        var days: [Date] = []
-        var cursor = cal.startOfDay(for: startDate)
-        let last = cal.startOfDay(for: endDate)
-        while cursor <= last {
-            if weekdays.contains(cal.component(.weekday, from: cursor)) {
-                days.append(cursor)
-                if days.count >= Self.maxGeneratedShifts { break }
-            }
-            guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
-        }
-        return days
+    private var plan: RepeatPlan {
+        let range = activeRange
+        return RecurringShiftHelper.buildPlan(
+            rangeStart: range.start,
+            rangeEnd: range.end,
+            weekdays: weekdays,
+            startHour: startHour, startMinute: startMinute,
+            endHour: endHour, endMinute: endMinute,
+            workplaceID: workplace?.id,
+            existingShifts: allShifts,
+            skipExisting: skipExisting)
     }
 
     var body: some View {
-        let days = generatedDays
+        let currentPlan = plan
         return NavigationStack {
             Form {
                 workplaceSection.refRows()
                 repeatSection.refRows()
                 timeSection.refRows()
-                summarySection(count: days.count).refRows()
+                memoSection.refRows()
+                summarySection(currentPlan).refRows()
             }
             .refPage()
             .navigationTitle(L.t("Recurring Shift", "নিয়মিত শিফট"))
@@ -59,8 +288,11 @@ struct RecurringShiftView: View {
                     RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    RefSaveButton(title: L.t("Create", "বানাও"), isEnabled: !days.isEmpty && !didCreate) {
-                        create(days: days)
+                    RefSaveButton(
+                        title: L.t("Create", "বানাও"),
+                        isEnabled: !currentPlan.shiftTimes.isEmpty && !didCreate
+                    ) {
+                        create(plan: currentPlan)
                     }
                 }
             }
@@ -69,18 +301,19 @@ struct RecurringShiftView: View {
         }
     }
 
-    private func create(days: [Date]) {
-        guard !didCreate else { return }
+    private func create(plan: RepeatPlan) {
+        guard !didCreate, !plan.shiftTimes.isEmpty else { return }
         didCreate = true
-        let cal = Calendar.current
-        for day in days.prefix(Self.maxGeneratedShifts) {
-            let start = cal.date(bySettingHour: startHour, minute: startMinute, second: 0, of: day) ?? day
-            var end = cal.date(bySettingHour: endHour, minute: endMinute, second: 0, of: day) ?? day
-            if end <= start { end = cal.date(byAdding: .day, value: 1, to: end) ?? end }
-            let shift = Shift(start: start, end: end, breakMinutes: breakMinutes, workplace: workplace)
+        for interval in plan.shiftTimes.prefix(RecurringShiftHelper.maxGeneratedShifts) {
+            let shift = Shift(start: interval.start, end: interval.end,
+                              breakMinutes: breakMinutes, memo: memo,
+                              workplace: workplace)
             shift.labelRaw = label.rawValue
             modelContext.insert(shift)
         }
+        try? modelContext.save()
+        SnapshotRefresher.syncAfterChange(in: modelContext)
+        Haptics.success()
         dismiss()
     }
 
@@ -103,48 +336,119 @@ struct RecurringShiftView: View {
 
     @ViewBuilder
     private var repeatSection: some View {
-        Section(L.t("Repeat on", "যে দিনগুলোতে হবে")) {
-            HStack(spacing: 6) {
-                ForEach(1...7, id: \.self) { day in
-                    Button {
-                        if weekdays.contains(day) { weekdays.remove(day) }
-                        else { weekdays.insert(day) }
-                    } label: {
-                        Text(weekdayNames[day - 1])
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(
-                                weekdays.contains(day)
-                                    ? DS.accent
-                                    : DS.pageBackground))
-                            .foregroundStyle(weekdays.contains(day) ? DS.accentInk : .primary)
-                    }
-                    .buttonStyle(.plain)
+        Section(L.t("Repeat on", "যে বারগুলোতে হবে")) {
+            WeekdayToggleRow(weekdays: $weekdays)
+            Picker(L.t("Duration", "কতদিন ধরে"), selection: $duration) {
+                ForEach(RepeatDuration.allCases) { option in
+                    Text(option.title).tag(option)
                 }
             }
-            DatePicker(L.t("From", "থেকে"), selection: $startDate, displayedComponents: .date)
-            DatePicker(L.t("Until", "পর্যন্ত"), selection: $endDate, displayedComponents: .date)
+            if duration != .nextMonth {
+                DatePicker(L.t("From", "থেকে"), selection: $startDate, displayedComponents: .date)
+            }
+            if duration == .custom {
+                DatePicker(L.t("Until", "পর্যন্ত"), selection: $customEndDate, displayedComponents: .date)
+            }
+            Toggle(L.t("Skip matching existing shifts", "আগের একই শিফট বাদ দাও"),
+                   isOn: $skipExisting).tint(DS.accent)
         }
     }
 
     @ViewBuilder
     private var timeSection: some View {
         Section(L.t("Time", "সময়")) {
-            TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
-            TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
-            Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
+            if tenkeyTimeInput {
+                ShiftTenkeyRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                ShiftTenkeyRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+            } else {
+                TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+            }
+            Stepper(L.t("Break: \(breakMinutes) min", "ব্রেক: \(breakMinutes) মিনিট"),
+                    value: $breakMinutes, in: 0...240, step: 15)
         }
     }
 
     @ViewBuilder
-    private func summarySection(count: Int) -> some View {
-        Section {
-            Text(count >= RecurringShiftView.maxGeneratedShifts
-                 ? "Will create \(count) shifts (maximum)."
-                 : "Will create \(count) shifts.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private var memoSection: some View {
+        Section(L.t("Memo", "মেমো")) {
+            TextField(L.t("Optional note", "চাইলে নোট লেখো"), text: $memo)
+        }
+    }
+
+    @ViewBuilder
+    private func summarySection(_ currentPlan: RepeatPlan) -> some View {
+        let count = currentPlan.shiftTimes.count
+        let hours = RecurringShiftHelper.totalPaidHours(
+            plan: currentPlan, breakMinutes: breakMinutes)
+        let showPay = workplace != nil && workplace?.payType != .monthly
+        let totalPay = showPay ? RecurringShiftHelper.totalPreviewPay(
+            plan: currentPlan, breakMinutes: breakMinutes,
+            isPaidLeave: false, workplace: workplace,
+            adjustment: 0, manualPayEnabled: false,
+            manualPay: 0, spotAmount: 0) : 0
+        let range = activeRange
+        return Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(range.start.dayText) – \(range.end.dayText)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if count == 0 {
+                    Text(L.t("No new shifts to create.", "যোগ করার মতো নতুন শিফট নেই।"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(L.t(
+                        "Will create \(count) shift(s) · \(MoneyFormatter.hours(hours))"
+                            + (showPay ? " · \(MoneyFormatter.string(totalPay, symbol: currencySymbol))" : "")
+                            + (currentPlan.capped ? " (max)" : ""),
+                        "\(count)টা শিফট যোগ হবে · \(MoneyFormatter.hours(hours))"
+                            + (showPay ? " · \(MoneyFormatter.string(totalPay, symbol: currencySymbol))" : "")
+                            + (currentPlan.capped ? " (সর্বোচ্চ)" : "")))
+                        .font(.subheadline.weight(.semibold))
+                }
+                if currentPlan.skippedCount > 0 {
+                    Text(L.t(
+                        "Skipping \(currentPlan.skippedCount) already scheduled shift(s).",
+                        "\(currentPlan.skippedCount)টা আগেই থাকা শিফট বাদ দেওয়া হচ্ছে।"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Shared numeric hour/minute input row.
+struct ShiftTenkeyRow: View {
+    let title: String
+    @Binding var hour: Int
+    @Binding var minute: Int
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer()
+            HStack(spacing: 2) {
+                TextField("17", value: $hour, format: .number)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .frame(width: 44)
+                    .onChange(of: hour) { _, value in
+                        hour = min(23, max(0, value))
+                    }
+                Text(":").foregroundStyle(.secondary)
+                TextField("00", value: $minute, format: .number)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .frame(width: 44)
+                    .onChange(of: minute) { _, value in
+                        minute = min(59, max(0, value))
+                    }
+            }
+            .refValuePill()
         }
     }
 }

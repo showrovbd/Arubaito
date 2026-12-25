@@ -19,6 +19,7 @@ import SwiftData
 ///   feed back into rendering.
 struct CalendarView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.openURL) private var openURL
     @Query(sort: \Shift.start) private var allShifts: [Shift]
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
     @Query(sort: \BonusEntry.date) private var bonuses: [BonusEntry]
@@ -36,6 +37,10 @@ struct CalendarView: View {
     @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
     @AppStorage(SettingsKey.showWorkedSplit) private var showWorkedSplit = true
+    // Observing transit status / home station refreshes the train card
+    // as soon as a background Routes API fetch finishes or station changes.
+    @AppStorage(TransitService.lastFetchKey) private var lastFetchData = Data()
+    @AppStorage(ReminderManager.homeStationKey) private var homeStation = ""
 
     @State private var displayedMonth = Calendar.current.startOfMonth(for: Date())
     @State private var selectedDay: Date?
@@ -212,8 +217,7 @@ struct CalendarView: View {
                 writeWidgetSnapshot(precomputed: data)
             }
             .onChange(of: allShifts.count) { _, _ in
-                writeWidgetSnapshot(precomputed: nil)
-                ReminderManager.reschedule(shifts: allShifts, workplaces: workplaces)
+                SnapshotRefresher.syncAfterChange(in: modelContext)
             }
         }
     }
@@ -498,31 +502,94 @@ struct CalendarView: View {
 
     /// Real-time train for the selected day's first upcoming shift,
     /// when a Google Maps plan is cached (API key in Settings).
-    /// Hidden otherwise — travel-minutes logic stays in reminders.
+    /// Falls back to a compact leave-by card when commute stations
+    /// and travel minutes are configured.
     @ViewBuilder
     private func trainCard(_ data: PreparedData) -> some View {
-        if let shift = data.selectedShifts.first(where: { $0.start > Date() }),
-           let plan = TransitService.cachedPlan(shiftID: shift.id,
-                                                shiftStart: shift.start) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Image(systemName: "tram.fill")
-                        .foregroundStyle(DS.accentDark)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(plan.summary)
-                            .font(.system(size: 14, weight: .semibold))
-                        Text(L.t("Arrives \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)",
-                                 "পৌঁছাবে \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)"))
-                            .font(.caption).foregroundStyle(.secondary)
+        let _ = lastFetchData
+        let trimmedHome = homeStation.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let shift = data.selectedShifts.first(where: { $0.start > Date() && !$0.isPaidLeave }),
+           let workplace = shift.workplace {
+            let trimmedWork = workplace.workStation.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let plan = TransitService.cachedPlan(
+                shiftID: shift.id,
+                shiftStart: shift.start,
+                workStation: trimmedWork,
+                bufferMinutes: workplace.bufferMinutes) {
+                let earlyMin = max(0, Int((shift.start.timeIntervalSince(plan.arrival) / 60).rounded()))
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        if let url = ReminderManager.mapsURL(
+                            homeStation: plan.homeStation,
+                            workStation: plan.workStation) {
+                            openURL(url)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "tram.fill")
+                                .foregroundStyle(DS.accentDark)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(plan.summary)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                let headsignPart = plan.headsign.map { " · toward \($0)" } ?? ""
+                                let earlyPart = earlyMin > 0 ? " (\(earlyMin)m early)" : ""
+                                Text(L.t(
+                                    "Arrives \(TransitService.hhmm(plan.arrival))\(earlyPart)\(headsignPart) · \(shift.displayName) \(shift.start.timeText)",
+                                    "পৌঁছাবে \(TransitService.hhmm(plan.arrival))\(earlyPart)\(headsignPart) · \(shift.displayName) \(shift.start.timeText)"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
-                    Spacer()
+                    .buttonStyle(.plain)
+                    RouteMapView(plan: plan)
                 }
-                RouteMapView(plan: plan)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(DS.cardBackground))
+            } else if !trimmedHome.isEmpty, !trimmedWork.isEmpty,
+                      let fallbackLeave = ReminderManager.leaveBy(shift: shift, workplace: workplace) {
+                Button {
+                    if let url = ReminderManager.mapsURL(
+                        homeStation: trimmedHome,
+                        workStation: trimmedWork) {
+                        openURL(url)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tram.fill")
+                            .foregroundStyle(DS.accentDark)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L.t(
+                                "Leave by \(TransitService.hhmm(fallbackLeave)) · \(trimmedHome) → \(trimmedWork)",
+                                "\(TransitService.hhmm(fallbackLeave))-এর মধ্যে বের হও · \(trimmedHome) → \(trimmedWork)"))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+                            Text(L.t("Estimated commute · tap for Google Maps trains",
+                                     "আনুমানিক সময় · ট্রেন দেখতে ট্যাপ করো"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(DS.cardBackground))
+                }
+                .buttonStyle(.plain)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(DS.cardBackground))
         }
     }
 
@@ -552,6 +619,7 @@ struct CalendarView: View {
             .contextMenu {
                 Button(role: .destructive) {
                     modelContext.delete(shift)
+                    try? modelContext.save()
                 } label: { Label(L.t("Delete shift", "শিফট মুছো"), systemImage: "trash") }
             }
         }

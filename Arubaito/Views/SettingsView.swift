@@ -283,6 +283,7 @@ struct SettingsView: View {
                 guard !Task.isCancelled else { return }
                 _ = await TransitService.refreshUpcoming(shifts: shifts)
                 rescheduleNotifications(requestAuthorization: false)
+                SnapshotRefresher.refresh(in: modelContext)
             }
         }
         .onChange(of: homeStation) { _, _ in
@@ -296,6 +297,7 @@ struct SettingsView: View {
                 guard !Task.isCancelled else { return }
                 _ = await TransitService.refreshUpcoming(shifts: shifts)
                 rescheduleNotifications(requestAuthorization: false)
+                SnapshotRefresher.refresh(in: modelContext)
             }
         }
     }

@@ -8,6 +8,7 @@ struct ShiftEditorView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
+    @Query(sort: \Shift.start) private var allShifts: [Shift]
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
     @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
     @AppStorage(SettingsKey.spotBaitoEnabled) private var spotBaitoEnabled = true
@@ -29,6 +30,11 @@ struct ShiftEditorView: View {
     @State private var manualPayText: String
     @State private var spotName: String
     @State private var spotAmountText: String
+    @State private var repeatWeekly: Bool
+    @State private var repeatWeekdays: Set<Int>
+    @State private var repeatDuration: RepeatDuration
+    @State private var repeatCustomEnd: Date
+    @State private var skipExisting: Bool
     @State private var showingNewWorkplace = false
     @State private var showingDeleteConfirm = false
     @State private var savedFavorite = false
@@ -52,11 +58,18 @@ struct ShiftEditorView: View {
         _manualPayText = State(initialValue: shift.manualPay == 0 ? "" : String(Int(shift.manualPay)))
         _spotName = State(initialValue: shift.spotName)
         _spotAmountText = State(initialValue: shift.spotAmount == 0 ? "" : String(Int(shift.spotAmount)))
+        _repeatWeekly = State(initialValue: false)
+        _repeatWeekdays = State(initialValue: [cal.component(.weekday, from: shift.start)])
+        _repeatDuration = State(initialValue: .thisMonth)
+        _repeatCustomEnd = State(initialValue: cal.date(byAdding: .month, value: 1, to: shift.start) ?? shift.start)
+        _skipExisting = State(initialValue: true)
     }
 
     init(initialDate: Date) {
         existing = nil
-        _day = State(initialValue: Calendar.current.startOfDay(for: initialDate))
+        let cal = Calendar.current
+        let startDay = cal.startOfDay(for: initialDate)
+        _day = State(initialValue: startDay)
         _startHour = State(initialValue: 17)
         _startMinute = State(initialValue: 0)
         _endHour = State(initialValue: 22)
@@ -71,6 +84,11 @@ struct ShiftEditorView: View {
         _manualPayText = State(initialValue: "")
         _spotName = State(initialValue: "")
         _spotAmountText = State(initialValue: "")
+        _repeatWeekly = State(initialValue: false)
+        _repeatWeekdays = State(initialValue: [cal.component(.weekday, from: startDay)])
+        _repeatDuration = State(initialValue: .thisMonth)
+        _repeatCustomEnd = State(initialValue: cal.date(byAdding: .month, value: 1, to: startDay) ?? startDay)
+        _skipExisting = State(initialValue: true)
     }
 
     private static func roundedMinute(_ minute: Int) -> Int {
@@ -95,6 +113,23 @@ struct ShiftEditorView: View {
 
     private var adjustment: Double { Double(adjustmentText) ?? 0 }
 
+    private var repeatRange: (start: Date, end: Date) {
+        repeatDuration.dateRange(from: day, customEnd: repeatCustomEnd)
+    }
+
+    private var repeatPlan: RepeatPlan {
+        let range = repeatRange
+        return RecurringShiftHelper.buildPlan(
+            rangeStart: range.start,
+            rangeEnd: range.end,
+            weekdays: repeatWeekdays,
+            startHour: startHour, startMinute: startMinute,
+            endHour: endHour, endMinute: endMinute,
+            workplaceID: workplace?.id,
+            existingShifts: allShifts,
+            skipExisting: skipExisting)
+    }
+
     private var previewPay: Double {
         if manualPayEnabled {
             return (Double(manualPayText) ?? 0) + adjustment
@@ -116,25 +151,37 @@ struct ShiftEditorView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let currentRepeatPlan: RepeatPlan? = (existing == nil && repeatWeekly) ? repeatPlan : nil
+        let saveCount = currentRepeatPlan?.shiftTimes.count ?? 1
+        let canSave = !didSave && (currentRepeatPlan == nil || saveCount > 0)
+        let saveTitle: String = {
+            if let plan = currentRepeatPlan, !plan.shiftTimes.isEmpty {
+                return L.t("Save (\(plan.shiftTimes.count))", "সেভ (\(plan.shiftTimes.count))")
+            }
+            return L.t("Save", "সেভ করো")
+        }()
+        return NavigationStack {
             Form {
                 workplaceSection.refRows()
                 scheduleSection.refRows()
+                repeatSection(currentRepeatPlan).refRows()
                 payAdjustmentsSection.refRows()
                 memoSection.refRows()
-                previewSection.refRows()
+                previewSection(currentRepeatPlan).refRows()
                 favoriteSection.refRows()
                 deleteSection.refRows()
             }
             .refPage()
-            .navigationTitle(existing == nil ? "Add Shift" : L.t("Edit Shift", "শিফট বদলাও"))
+            .navigationTitle(existing == nil ? L.t("Add Shift", "শিফট যোগ করো") : L.t("Edit Shift", "শিফট বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    RefSaveButton(title: L.t("Save", "সেভ করো"), isEnabled: !didSave) { save() }
+                    RefSaveButton(title: saveTitle, isEnabled: canSave) {
+                        save(repeatPlan: currentRepeatPlan)
+                    }
                 }
             }
             .sheet(isPresented: $showingNewWorkplace) {
@@ -142,9 +189,14 @@ struct ShiftEditorView: View {
                     workplace = created
                 }
             }
-            .confirmationDialog("Delete this shift?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
+            .confirmationDialog(L.t("Delete this shift?", "এই শিফটটা মুছবে?"),
+                                isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
                 Button(L.t("Delete", "মুছো"), role: .destructive) {
-                    if let existing { modelContext.delete(existing) }
+                    if let existing {
+                        modelContext.delete(existing)
+                        try? modelContext.save()
+                        SnapshotRefresher.syncAfterChange(in: modelContext)
+                    }
                     dismiss()
                 }
                 Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
@@ -220,8 +272,8 @@ struct ShiftEditorView: View {
         Section(L.t("Schedule", "সময়সূচি")) {
             DatePicker(L.t("Date", "তারিখ"), selection: $day, displayedComponents: .date)
             if tenkeyTimeInput {
-                tenkeyRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
-                tenkeyRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+                ShiftTenkeyRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                ShiftTenkeyRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
             } else {
                 TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
                 TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
@@ -231,8 +283,64 @@ struct ShiftEditorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
+            Stepper(L.t("Break: \(breakMinutes) min", "ব্রেক: \(breakMinutes) মিনিট"),
+                    value: $breakMinutes, in: 0...240, step: 15)
             Toggle("Paid leave (有給)", isOn: $isPaidLeave).tint(DS.accent)
+        }
+    }
+
+    @ViewBuilder
+    private func repeatSection(_ currentPlan: RepeatPlan?) -> some View {
+        if existing == nil {
+            Section {
+                Toggle(L.t("Repeat weekly (fixed shift)", "প্রতি সপ্তাহে repeat (ফিক্সড শিফট)"),
+                       isOn: $repeatWeekly).tint(DS.accent)
+                if repeatWeekly {
+                    WeekdayToggleRow(weekdays: $repeatWeekdays)
+                    Picker(L.t("Duration", "কতদিন ধরে"), selection: $repeatDuration) {
+                        ForEach(RepeatDuration.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    if repeatDuration == .custom {
+                        DatePicker(L.t("Until", "পর্যন্ত"),
+                                   selection: $repeatCustomEnd,
+                                   displayedComponents: .date)
+                    }
+                    Toggle(L.t("Skip matching existing shifts", "আগের একই শিফট বাদ দাও"),
+                           isOn: $skipExisting).tint(DS.accent)
+                    if let currentPlan {
+                        let range = repeatRange
+                        Text("\(range.start.dayText) – \(range.end.dayText)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if currentPlan.skippedCount > 0 {
+                            Text(L.t(
+                                "Skipping \(currentPlan.skippedCount) already scheduled shift(s).",
+                                "\(currentPlan.skippedCount)টা আগেই থাকা শিফট বাদ দেওয়া হচ্ছে।"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if currentPlan.capped {
+                            Text(L.t(
+                                "Capped at \(RecurringShiftHelper.maxGeneratedShifts) shifts per save.",
+                                "একবারে সর্বোচ্চ \(RecurringShiftHelper.maxGeneratedShifts)টা শিফট যোগ হবে।"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text(L.t("Repeat", "রিপিট"))
+            } footer: {
+                Text(L.t("Select your fixed workdays and duration (this month, next month, 3–12 months) to add them all at once.",
+                         "তোমার ফিক্সড কাজের বার আর সময়কাল (এই মাস, পরের মাস, ৩–১২ মাস) বেছে একসাথে সব শিফট যোগ করো।"))
+            }
+            .onChange(of: repeatWeekly) { _, enabled in
+                if enabled && repeatWeekdays.isEmpty {
+                    repeatWeekdays = [Calendar.current.component(.weekday, from: day)]
+                }
+            }
         }
     }
 
@@ -254,32 +362,68 @@ struct ShiftEditorView: View {
         }
     }
 
-    private var previewSection: some View {
-        let pay = previewPay
-        let hours = paidHours
-        return Section {
+    @ViewBuilder
+    private func previewSection(_ currentPlan: RepeatPlan?) -> some View {
+        let singlePay = previewPay
+        let singleHours = paidHours
+        let displayCount = currentPlan?.shiftTimes.count ?? 1
+        let displayHours: Double = {
+            if let currentPlan {
+                return RecurringShiftHelper.totalPaidHours(
+                    plan: currentPlan, breakMinutes: breakMinutes)
+            }
+            return singleHours
+        }()
+        let displayPay: Double = {
+            if let currentPlan {
+                return RecurringShiftHelper.totalPreviewPay(
+                    plan: currentPlan,
+                    breakMinutes: breakMinutes,
+                    isPaidLeave: isPaidLeave,
+                    workplace: workplace,
+                    adjustment: adjustment,
+                    manualPayEnabled: manualPayEnabled,
+                    manualPay: Double(manualPayText) ?? 0,
+                    spotAmount: Double(spotAmountText) ?? 0)
+            }
+            return singlePay
+        }()
+        Section {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L.t("Paid time", "বেতনের সময়")).font(.caption).foregroundStyle(.secondary)
-                    Text(MoneyFormatter.hours(hours)).font(.headline)
+                    Text(currentPlan != nil
+                         ? L.t("Total (\(displayCount) shifts)", "মোট (\(displayCount)টা শিফট)")
+                         : L.t("Paid time", "বেতনের সময়"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(MoneyFormatter.hours(displayHours)).font(.headline)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
-                    Text(MoneyFormatter.string(pay, symbol: currencySymbol))
+                    Text(currentPlan != nil
+                         ? L.t("Total pay", "মোট বেতন")
+                         : L.t("Pay", "বেতন"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(MoneyFormatter.string(displayPay, symbol: currencySymbol))
                         .font(DSFont.heading).monospacedDigit()
                         .foregroundStyle(DS.accentInk)
                         .padding(.horizontal, 12).padding(.vertical, 4)
                         .background(Capsule().fill(DS.accent))
                 }
             }
-            if let workplace, workplace.payType == .monthly, !manualPayEnabled {
-                Label("Monthly salary is counted once per month in Salary totals.",
+            if let currentPlan, currentPlan.shiftTimes.isEmpty {
+                Label(L.t("No new shifts match the selected days/range.",
+                          "বেছে নেওয়া বার/তারিখে কোনো নতুন শিফট পড়েনি।"),
+                      systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let workplace, workplace.payType == .monthly, !manualPayEnabled {
+                Label(L.t("Monthly salary is counted once per month in Salary totals.",
+                          "মাসের বেতন Salary-তে মাসে একবারই ধরা হয়।"),
                       systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let workplace, workplace.nightPremiumEnabled, !isPaidLeave,
                       WageCalculator.nightMinutes(start: startDate, end: endDate) > 0 {
-                Label("Includes night premium (22:00–05:00)",
+                Label(L.t("Includes night premium (22:00–05:00)",
+                          "রাতের বাড়তি হার (২২:০০–০৫:০০) ধরা হয়েছে"),
                       systemImage: "moon.stars")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -318,33 +462,6 @@ struct ShiftEditorView: View {
         }
     }
 
-    private func tenkeyRow(title: String, hour: Binding<Int>, minute: Binding<Int>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            HStack(spacing: 2) {
-            TextField("17", value: hour, format: .number)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(1)
-                .frame(width: 44)
-                .onChange(of: hour.wrappedValue) { _, value in
-                    hour.wrappedValue = min(23, max(0, value))
-                }
-            Text(":").foregroundStyle(.secondary)
-            TextField("00", value: minute, format: .number)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(1)
-                .frame(width: 44)
-                .onChange(of: minute.wrappedValue) { _, value in
-                    minute.wrappedValue = min(59, max(0, value))
-                }
-            }
-            .refValuePill()
-        }
-    }
-
     private func saveFavorite() {
         guard !savedFavorite else { return }
         savedFavorite = true
@@ -356,20 +473,9 @@ struct ShiftEditorView: View {
         modelContext.insert(favorite)
     }
 
-    private func save() {
-        // One-shot: repeated taps (e.g. while the UI hangs) must not
-        // insert a new shift per tap.
-        guard !didSave else { return }
-        didSave = true
-        let shift: Shift
-        if let existing {
-            shift = existing
-        } else {
-            shift = Shift(start: startDate, end: endDate)
-            modelContext.insert(shift)
-        }
-        shift.start = startDate
-        shift.end = endDate
+    private func applyFields(to shift: Shift, start: Date, end: Date) {
+        shift.start = start
+        shift.end = end
         shift.breakMinutes = breakMinutes
         shift.memo = memo
         shift.workplace = workplace
@@ -380,6 +486,32 @@ struct ShiftEditorView: View {
         shift.manualPay = Double(manualPayText) ?? 0
         shift.spotName = spotName
         shift.spotAmount = Double(spotAmountText) ?? 0
+    }
+
+    private func save(repeatPlan: RepeatPlan?) {
+        // One-shot: repeated taps (e.g. while the UI hangs) must not
+        // insert a new shift per tap.
+        guard !didSave else { return }
+        if let existing {
+            didSave = true
+            applyFields(to: existing, start: startDate, end: endDate)
+        } else if let repeatPlan {
+            guard !repeatPlan.shiftTimes.isEmpty else { return }
+            didSave = true
+            for interval in repeatPlan.shiftTimes.prefix(RecurringShiftHelper.maxGeneratedShifts) {
+                let shift = Shift(start: interval.start, end: interval.end)
+                applyFields(to: shift, start: interval.start, end: interval.end)
+                modelContext.insert(shift)
+            }
+        } else {
+            didSave = true
+            let shift = Shift(start: startDate, end: endDate)
+            applyFields(to: shift, start: startDate, end: endDate)
+            modelContext.insert(shift)
+        }
+        try? modelContext.save()
+        SnapshotRefresher.syncAfterChange(in: modelContext)
+        Haptics.success()
         dismiss()
     }
 }

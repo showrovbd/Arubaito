@@ -16,6 +16,9 @@ enum PlacesAutocompleteService {
     struct Suggestion: Identifiable, Equatable {
         /// Place ID when Google provides one, else the full text.
         let id: String
+        /// Actual Google Place ID (nil when absent), used for exact
+        /// Routes API waypoints without ambiguous geocoding.
+        let placeID: String?
         /// Main text, e.g. "Hinodechō Station" — what gets filled in.
         let title: String
         /// Secondary text, e.g. "Naka Ward, Yokohama, Kanagawa, Japan".
@@ -92,9 +95,17 @@ enum PlacesAutocompleteService {
         let filtered = await fetch(query: query,
                                    sessionToken: sessionToken,
                                    types: primaryTypes)
+        guard !Task.isCancelled else { return .success([]) }
         switch filtered {
-        case .success:
+        case .success(let items) where !items.isEmpty:
             return filtered
+        case .success:
+            // Primary-type filter only checks a place's main type, so
+            // stations/areas/locations tagged as sublocality, bus_station,
+            // establishment, etc. can come back empty. Retry once unfiltered.
+            return await fetch(query: query,
+                               sessionToken: sessionToken,
+                               types: nil)
         case .failure(.http(let status, _)) where status == 400:
             // Type filter rejected: retry once without it.
             return await fetch(query: query,
@@ -151,13 +162,20 @@ enum PlacesAutocompleteService {
                 let main = prediction.structuredFormat?.mainText?.text?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let title = main.isEmpty ? full : main
-                guard !title.isEmpty, seen.insert(title).inserted else { continue }
+                guard !title.isEmpty else { continue }
                 let subtitle = prediction.structuredFormat?.secondaryText?.text?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanSubtitle = (subtitle?.isEmpty == false) ? subtitle : nil
+                let dedupeKey = "\(title)|\(cleanSubtitle ?? "")"
+                guard seen.insert(dedupeKey).inserted else { continue }
+                let rawPlaceID = prediction.placeId?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let placeID = (rawPlaceID?.isEmpty == false) ? rawPlaceID : nil
                 results.append(Suggestion(
-                    id: prediction.placeId ?? full,
+                    id: placeID ?? full,
+                    placeID: placeID,
                     title: title,
-                    subtitle: (subtitle?.isEmpty == false) ? subtitle : nil,
+                    subtitle: cleanSubtitle,
                     fullText: full.isEmpty ? title : full))
                 if results.count >= 5 { break }
             }

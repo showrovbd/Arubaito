@@ -509,8 +509,11 @@ enum SnapshotRefresher {
 
     static func leaveBy(for shift: Shift) -> Date? {
         // Real-time Google Maps plan first, when cached.
-        if let plan = TransitService.cachedPlan(shiftID: shift.id,
-                                                shiftStart: shift.start) {
+        if let plan = TransitService.cachedPlan(
+            shiftID: shift.id,
+            shiftStart: shift.start,
+            workStation: shift.workplace?.workStation,
+            bufferMinutes: shift.workplace?.bufferMinutes) {
             return plan.leaveBy
         }
         // Per-workplace commute settings (station-to-station) next.
@@ -523,11 +526,14 @@ enum SnapshotRefresher {
             -Double(travel + leaveBufferMinutes) * 60)
     }
 
-    /// "16:24 Yamanote Line from Ikebukuro" from the cached
+    /// "16:44 Keikyū Main Line from Hinodechō" from the cached
     /// real-time plan, nil without an API key / plan.
     static func trainText(for shift: Shift) -> String? {
         guard let plan = TransitService.cachedPlan(
-            shiftID: shift.id, shiftStart: shift.start) else { return nil }
+            shiftID: shift.id,
+            shiftStart: shift.start,
+            workStation: shift.workplace?.workStation,
+            bufferMinutes: shift.workplace?.bufferMinutes) else { return nil }
         return "\(TransitService.hhmm(plan.trainDeparture)) "
             + "\(plan.lineName) from \(plan.departureStation)"
     }
@@ -616,5 +622,28 @@ enum SnapshotRefresher {
                 currencySymbol: defaults.string(forKey: SettingsKey.currencySymbol) ?? "¥",
                 weekLimitHours: breakMode ? 40 : limit,
                 theme: ThemeStore.shared.theme)
+    }
+
+    /// Re-sync reminders, widget snapshot, and (if a Google API key
+    /// is configured) upcoming real-time train plans right after any
+    /// shift add/edit/delete or recurring creation.
+    @MainActor
+    static func syncAfterChange(in context: ModelContext) {
+        let shifts = (try? context.fetch(
+            FetchDescriptor<Shift>(sortBy: [SortDescriptor(\.start)]))) ?? []
+        let workplaces = (try? context.fetch(
+            FetchDescriptor<Workplace>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+        ReminderManager.reschedule(shifts: shifts, workplaces: workplaces)
+        refresh(in: context)
+        guard TransitService.hasKey else { return }
+        Task { @MainActor in
+            guard await TransitService.refreshUpcoming(shifts: shifts) else { return }
+            let latestShifts = (try? context.fetch(
+                FetchDescriptor<Shift>(sortBy: [SortDescriptor(\.start)]))) ?? []
+            let latestPlaces = (try? context.fetch(
+                FetchDescriptor<Workplace>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+            ReminderManager.reschedule(shifts: latestShifts, workplaces: latestPlaces)
+            refresh(in: context)
+        }
     }
 }

@@ -23,6 +23,10 @@ struct RouteMapView: View {
             plan.encodedPolyline.map(PolylineDecoder.decode) ?? [])
     }
 
+    private var routeKey: String {
+        "\(plan.shiftID)|\(plan.encodedPolyline ?? "")|\(plan.homeStation)|\(plan.workStation)"
+    }
+
     var body: some View {
         Group {
             if coordinates.count >= 2,
@@ -66,7 +70,7 @@ struct RouteMapView: View {
                     "\(plan.homeStation) থেকে \(plan.workStation) রুটের ম্যাপ। Google Maps খুলতে ট্যাপ করো।"))
             }
         }
-        .task(id: plan.shiftID) { await geocodeFallbackIfNeeded() }
+        .task(id: routeKey) { await syncRouteCoordinates() }
     }
 
     private func stationMarker(icon: String, name: String,
@@ -90,18 +94,25 @@ struct RouteMapView: View {
         }
     }
 
-    /// No polyline (older plan / API omitted it): geocode both
+    /// Decode the latest polyline when present; otherwise geocode both
     /// stations and draw a straight line between them.
-    private func geocodeFallbackIfNeeded() async {
-        guard coordinates.count < 2 else { return }
+    private func syncRouteCoordinates() async {
+        let decoded = plan.encodedPolyline.map(PolylineDecoder.decode) ?? []
+        if decoded.count >= 2 {
+            coordinates = decoded
+            return
+        }
         async let homeTask = StationGeocoder.coordinate(
             for: TransitService.stationAddress(plan.homeStation))
         async let workTask = StationGeocoder.coordinate(
             for: TransitService.stationAddress(plan.workStation))
         let home = await homeTask
         let work = await workTask
+        guard !Task.isCancelled else { return }
         if let home, let work {
             coordinates = [home, work]
+        } else {
+            coordinates = []
         }
     }
 }
@@ -155,8 +166,9 @@ enum StationGeocoder {
         lock.unlock()
         if let cached { return cached }
 
-        let placemarks = try? await CLGeocoder().geocodeAddressString(
-            address + ", Japan")
+        let query = address.lowercased().contains("japan")
+            ? address : address + ", Japan"
+        let placemarks = try? await CLGeocoder().geocodeAddressString(query)
         guard let coordinate = placemarks?.first?.location?.coordinate
         else { return nil }
         lock.lock()

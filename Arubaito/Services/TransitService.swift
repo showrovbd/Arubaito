@@ -19,15 +19,43 @@ enum TransitService {
     /// Menu -> Notifications. Public so the view can @AppStorage it
     /// and update live after a test.
     static let lastFetchKey = "settings.transitLastFetch"
-    // v2: plans gained the route polyline for the map card; bumping
-    // the key refetches plans once instead of showing map-less ones.
-    private static let cacheKey = "settings.transitCache.v2"
+    // v3: plans use arrivalTime = shiftStart - buffer, exact Place ID
+    // waypoints, preferred full line names, and cache buffer/transfer fields.
+    private static let cacheKey = "settings.transitCache.v3"
+    private static let stationPlaceIDsKey = "settings.stationPlaceIDs"
 
     static var apiKey: String {
         (UserDefaults.standard.string(forKey: apiKeyKey) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static var hasKey: Bool { !apiKey.isEmpty }
+
+    static var homeStation: String {
+        (UserDefaults.standard.string(forKey: ReminderManager.homeStationKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Place IDs (saved from Places Autocomplete)
+
+    static func savePlaceID(_ placeID: String?, for station: String) {
+        let name = station.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty,
+              let id = placeID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty else { return }
+        var map = (UserDefaults.standard.dictionary(forKey: stationPlaceIDsKey)
+                   as? [String: String]) ?? [:]
+        map[name] = id
+        UserDefaults.standard.set(map, forKey: stationPlaceIDsKey)
+    }
+
+    static func placeID(for station: String) -> String? {
+        let name = station.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty,
+              let map = UserDefaults.standard.dictionary(forKey: stationPlaceIDsKey)
+                as? [String: String]
+        else { return nil }
+        return map[name]
+    }
 
     /// One computed commute for one shift. Pure values only.
     struct Plan: Codable, Equatable {
@@ -37,12 +65,12 @@ enum TransitService {
         var shiftStart: Date
         var homeStation: String
         var workStation: String
-        /// Leave home by this time (first departure − initial walk
-        /// − buffer).
+        /// Leave home by this time (first departure − initial walk,
+        /// or a 5-min station cushion when origin is the station itself).
         var leaveBy: Date
         /// First train departure from the home station.
         var trainDeparture: Date
-        /// e.g. "Yamanote Line" / headsign text.
+        /// e.g. "Keikyū Main Line" / "Yamanote Line".
         var lineName: String
         var departureStation: String
         var arrival: Date
@@ -51,12 +79,23 @@ enum TransitService {
         /// Routes API returned one. Optional so older cached plans
         /// still decode.
         var encodedPolyline: String? = nil
+        /// Buffer minutes used when computing this plan (invalidates
+        /// cache when workplace buffer changes).
+        var bufferMinutes: Int? = nil
+        /// Number of transit transfers (0 = direct).
+        var transferCount: Int? = nil
+        /// Direction/headsign of the first train, when provided.
+        var headsign: String? = nil
 
-        /// "Leave by 16:12 — catch 16:24 Yamanote Line from Ikebukuro"
+        /// "Leave by 16:39 — catch 16:44 Keikyū Main Line from Hinodechō"
         var summary: String {
-            "Leave by \(TransitService.hhmm(leaveBy)) — catch "
+            var text = "Leave by \(TransitService.hhmm(leaveBy)) — catch "
                 + "\(TransitService.hhmm(trainDeparture)) \(lineName) "
                 + "from \(departureStation)"
+            if let transfers = transferCount, transfers > 0 {
+                text += transfers == 1 ? " (1 transfer)" : " (\(transfers) transfers)"
+            }
+            return text
         }
     }
 
@@ -160,11 +199,27 @@ enum TransitService {
 
     // MARK: - Cache (UserDefaults, JSON)
 
-    static func cachedPlan(shiftID: UUID, shiftStart: Date) -> Plan? {
+    static func cachedPlan(shiftID: UUID, shiftStart: Date,
+                           workStation: String? = nil,
+                           bufferMinutes: Int? = nil) -> Plan? {
         guard hasKey,
               let plan = loadCache()[shiftID.uuidString],
               abs(plan.shiftStart.timeIntervalSince(shiftStart)) < 60
         else { return nil }
+        let currentHome = homeStation
+        guard !currentHome.isEmpty, plan.homeStation == currentHome else {
+            return nil
+        }
+        if let workStation {
+            let trimmedWork = workStation.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedWork.isEmpty, plan.workStation == trimmedWork else {
+                return nil
+            }
+        }
+        if let bufferMinutes, let cachedBuffer = plan.bufferMinutes,
+           cachedBuffer != max(0, bufferMinutes) {
+            return nil
+        }
         return plan
     }
 
@@ -185,22 +240,25 @@ enum TransitService {
 
     /// Fetch fresh plans for upcoming shifts (≤7 days, not paid
     /// leave, workplace + both stations set). Returns true when at
-    /// least one plan was stored, so callers can reschedule
-    /// reminders / rewrite the widget snapshot with real times.
-    /// Throttled: plans fetched <30 min ago are kept as-is.
+    /// least one plan was stored or stale cache entries were pruned,
+    /// so callers can reschedule reminders / rewrite the widget snapshot.
+    /// Throttled: matching plans fetched <30 min ago are kept as-is.
     @MainActor
     static func refreshUpcoming(shifts: [Shift]) async -> Bool {
         guard hasKey else { return false }
-        let home = (UserDefaults.standard.string(
-            forKey: ReminderManager.homeStationKey) ?? "")
-            .trimmingCharacters(in: .whitespaces)
+        let home = homeStation
         guard !home.isEmpty else { return false }
         let now = Date()
         let horizon = now.addingTimeInterval(7 * 24 * 3600)
         var cache = loadCache()
-        // Drop stale entries (past shifts / edited starts).
-        cache = cache.filter { $0.value.shiftStart > now.addingTimeInterval(-3600) }
-        var changed = false
+        let originalCount = cache.count
+        let activeIDs = Set(shifts.map { $0.id.uuidString })
+        // Drop stale entries (past shifts / deleted shifts).
+        cache = cache.filter {
+            $0.value.shiftStart > now.addingTimeInterval(-3600)
+                && activeIDs.contains($0.key)
+        }
+        var changed = cache.count != originalCount
 
         // Extract plain values first; no model access after awaits.
         struct Job {
@@ -210,17 +268,20 @@ enum TransitService {
             guard !shift.isPaidLeave, shift.start > now, shift.start <= horizon,
                   let workplace = shift.workplace else { return nil }
             let station = workplace.workStation
-                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !station.isEmpty else { return nil }
+            let buffer = max(0, workplace.bufferMinutes)
             if let cached = cache[shift.id.uuidString],
                abs(cached.shiftStart.timeIntervalSince(shift.start)) < 60,
-               cached.homeStation == home, cached.workStation == station,
+               cached.homeStation == home,
+               cached.workStation == station,
+               cached.bufferMinutes == buffer,
                now.timeIntervalSince(cached.fetchedAt) < 30 * 60 {
                 return nil // fresh enough
             }
             return Job(id: shift.id, start: shift.start,
                        workStation: station,
-                       buffer: max(0, workplace.bufferMinutes))
+                       buffer: buffer)
         }
 
         for job in jobs {
@@ -231,14 +292,26 @@ enum TransitService {
                 cache[job.id.uuidString] = plan
                 changed = true
             }
-            // On error keep any old cached plan; fallback logic
+            // On error keep any old matching cached plan; fallback logic
             // covers shifts with no plan at all.
         }
-        if changed || !jobs.isEmpty { saveCache(cache) }
+        if changed { saveCache(cache) }
         return changed
     }
 
     // MARK: - Routes API
+
+    private static let isoPlainFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     private static func fetchPlan(shiftID: UUID, shiftStart: Date,
                                   homeStation: String, workStation: String,
@@ -266,18 +339,22 @@ enum TransitService {
             string: "https://routes.googleapis.com/directions/v2:computeRoutes")
         else { return fail(.network("bad URL")) }
 
-        let arrivalFormatter = ISO8601DateFormatter()
-        arrivalFormatter.formatOptions = [.withInternetDateTime]
+        let safeBuffer = max(0, bufferMinutes)
+        // Ask Google for a train that arrives `safeBuffer` minutes BEFORE
+        // the shift starts so the user actually reaches work on time
+        // (instead of arriving at 16:59 for a 17:00 shift).
+        let targetArrival = shiftStart.addingTimeInterval(-Double(safeBuffer * 60))
         let body = RoutesRequest(
-            origin: .init(address: Self.stationAddress(homeStation)),
-            destination: .init(address: Self.stationAddress(workStation)),
+            origin: Self.waypoint(for: homeStation),
+            destination: Self.waypoint(for: workStation),
             travelMode: "TRANSIT",
-            arrivalTime: arrivalFormatter.string(from: shiftStart),
+            arrivalTime: isoPlainFormatter.string(from: targetArrival),
             languageCode: "en",
             regionCode: "jp")
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
         request.setValue(
@@ -306,7 +383,8 @@ enum TransitService {
             // arrival is the last transit arrival plus any walking
             // steps after it.
             var walkSecondsBeforeFirstTrain = 0.0
-            var firstTrain: (departure: Date, line: String, station: String)?
+            var firstTrain: (departure: Date, line: String, station: String, headsign: String?)?
+            var transitStepCount = 0
             var lastTransitArrival: Date?
             var walkSecondsAfterLastTrain = 0.0
 
@@ -316,10 +394,15 @@ enum TransitService {
                    let stopDetails = details.stopDetails,
                    let departure = parseTimestamp(stopDetails.departureTime),
                    let stepArrival = parseTimestamp(stopDetails.arrivalTime) {
+                    transitStepCount += 1
                     if firstTrain == nil {
-                        let line = [details.transitLine?.nameShort,
-                                    details.transitLine?.name,
-                                    details.headsign]
+                        // In Japan `nameShort` is often a code like "KK" or "JY";
+                        // prefer the readable full line `name` first.
+                        let cleanHeadsign = details.headsign?
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        let line = [details.transitLine?.name,
+                                    details.transitLine?.nameShort,
+                                    cleanHeadsign]
                             .compactMap { $0?.trimmingCharacters(
                                 in: .whitespacesAndNewlines) }
                             .first { !$0.isEmpty } ?? "train"
@@ -327,7 +410,9 @@ enum TransitService {
                             departure: departure,
                             line: line,
                             station: stopDetails.departureStop?.name
-                                ?? homeStation)
+                                ?? homeStation,
+                            headsign: (cleanHeadsign?.isEmpty == false && cleanHeadsign != line)
+                                ? cleanHeadsign : nil)
                     }
                     lastTransitArrival = stepArrival
                     walkSecondsAfterLastTrain = 0
@@ -342,8 +427,12 @@ enum TransitService {
                 // Walking-only route: no train to catch.
                 return fail(.noRoute)
             }
-            let leaveBy = firstTrain.departure.addingTimeInterval(
-                -(walkSecondsBeforeFirstTrain + Double(bufferMinutes * 60)))
+            // When origin is the station itself, Google returns 0s walk;
+            // keep a 5-min gate/platform cushion so leaveBy never equals
+            // the train departure minute.
+            let walkBefore = walkSecondsBeforeFirstTrain >= 60
+                ? walkSecondsBeforeFirstTrain : Double(5 * 60)
+            let leaveBy = firstTrain.departure.addingTimeInterval(-walkBefore)
             let plan = Plan(
                 shiftID: shiftID.uuidString,
                 shiftStart: shiftStart,
@@ -356,7 +445,10 @@ enum TransitService {
                 arrival: lastTransitArrival.addingTimeInterval(
                     walkSecondsAfterLastTrain),
                 fetchedAt: Date(),
-                encodedPolyline: encodedPolyline)
+                encodedPolyline: encodedPolyline,
+                bufferMinutes: safeBuffer,
+                transferCount: max(0, transitStepCount - 1),
+                headsign: firstTrain.headsign)
             recordFetch(
                 success: true,
                 messageEN: "OK — \(plan.summary), arrive \(hhmm(plan.arrival))",
@@ -367,6 +459,13 @@ enum TransitService {
         } catch {
             return fail(.network(error.localizedDescription))
         }
+    }
+
+    private static func waypoint(for station: String) -> RoutesRequest.Waypoint {
+        if let id = placeID(for: station) {
+            return RoutesRequest.Waypoint(placeId: id, address: nil)
+        }
+        return RoutesRequest.Waypoint(placeId: nil, address: Self.stationAddress(station))
     }
 
     /// Map a Google error body to a plain reason. Routes API errors
@@ -415,13 +514,25 @@ enum TransitService {
         let error: Body?
     }
 
-    /// Address for the Routes API. Autocomplete fills exact names
-    /// like "Hinodechō Station", so only append "Station" to bare
+    /// Address fallback for the Routes API (and Google Maps URL).
+    /// Autocomplete fills exact names like "Hinodechō Station" or
+    /// "Yokohama, Kanagawa, Japan", so only append "Station" to bare
     /// names typed by hand ("Hinodecho").
     static func stationAddress(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
         let lower = trimmed.lowercased()
-        if lower.contains("station") || trimmed.contains("駅") {
+        let alreadyQualified = lower.contains("station")
+            || lower.contains("sta.")
+            || trimmed.contains("駅")
+            || trimmed.contains(",")
+            || lower.contains("japan")
+            || lower.contains("ward")
+            || lower.contains("city")
+            || lower.contains("prefecture")
+            || lower.contains("airport")
+            || lower.contains("terminal")
+        if alreadyQualified {
             return trimmed
         }
         return trimmed + " Station"
@@ -429,12 +540,8 @@ enum TransitService {
 
     private static func parseTimestamp(_ value: String?) -> Date? {
         guard let value else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: value)
+        return isoFractionalFormatter.date(from: value)
+            ?? isoPlainFormatter.date(from: value)
     }
 
     /// Routes API durations are protobuf strings such as "180s"
@@ -452,7 +559,10 @@ enum TransitService {
     // MARK: - Routes API JSON (only the fields we use)
 
     private struct RoutesRequest: Encodable {
-        struct Waypoint: Encodable { let address: String }
+        struct Waypoint: Encodable {
+            let placeId: String?
+            let address: String?
+        }
         let origin: Waypoint
         let destination: Waypoint
         let travelMode: String
