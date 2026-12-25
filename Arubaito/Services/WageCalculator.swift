@@ -1,34 +1,73 @@
 import Foundation
+import UserNotifications
 
-/// Wage maths, including Japan's statutory late-night premium:
-/// work between 22:00 and 05:00 is paid at +25% when enabled.
-///
-/// The break is deducted proportionally across day/night minutes, which
-/// matches how most shift apps (and payroll offices) treat an unpaid break
-/// whose exact timing is not recorded.
+/// Wage maths. Japan premiums (all configurable per workplace):
+/// late-night 22:00–05:00 +25%, overtime beyond 8h/day +25%,
+/// national-holiday work +35%. Premiums stack additively on the base rate.
+/// The break is deducted proportionally across minute categories, matching
+/// how payroll treats an unpaid break whose timing is not recorded.
 enum WageCalculator {
 
     static let nightPremiumRate = 0.25
 
+    /// Legacy simple calculation (kept for previews).
     static func pay(start: Date, end: Date, breakMinutes: Int,
                     hourlyWage: Double, nightPremium: Bool) -> Double {
         let total = max(0, Int(end.timeIntervalSince(start) / 60))
         guard total > 0, hourlyWage > 0 else { return 0 }
         let paid = max(0, total - breakMinutes)
         guard paid > 0 else { return 0 }
-
-        if !nightPremium {
-            return Double(paid) / 60 * hourlyWage
+        var result = Double(paid) / 60 * hourlyWage
+        if nightPremium {
+            let ratio = Double(paid) / Double(total)
+            result += Double(nightMinutes(start: start, end: end)) * ratio / 60 * hourlyWage * nightPremiumRate
         }
+        return result
+    }
 
-        let night = nightMinutes(start: start, end: end)
-        let ratio = Double(paid) / Double(total)
-        let paidNight = Double(night) * ratio
-        let paidDay = Double(paid) - paidNight
-        let base = Double(paid) / 60 * hourlyWage
-        let premium = paidNight / 60 * hourlyWage * nightPremiumRate
-        _ = paidDay // day minutes are already covered by `base`
-        return base + premium
+    /// Full per-shift pay for a workplace (hourly / daily; monthly salary is
+    /// added once per month by PayEngine). Includes per-shift transport.
+    static func shiftPay(shift: Shift, workplace: Workplace) -> Double {
+        switch workplace.payType {
+        case .daily:
+            return workplace.rounding.apply(workplace.dailyWage + workplace.transportPerShift)
+        case .monthly:
+            return workplace.transportPerShift
+        case .hourly:
+            let rate = workplace.hourlyRate(on: shift.start)
+            guard rate > 0 else { return workplace.transportPerShift }
+            if shift.isPaidLeave {
+                // Paid leave: scheduled paid hours at base rate, no premiums.
+                let minutes = roundedMinutes(shift.paidMinutes, unit: workplace.calcUnitMinutes)
+                return workplace.rounding.apply(Double(minutes) / 60 * rate + workplace.transportPerShift)
+            }
+            let total = shift.durationMinutes
+            guard total > 0 else { return workplace.transportPerShift }
+            let paidRaw = shift.paidMinutes
+            guard paidRaw > 0 else { return workplace.transportPerShift }
+            let paid = roundedMinutes(paidRaw, unit: workplace.calcUnitMinutes)
+            let ratio = Double(paidRaw) / Double(total)
+
+            var amount = Double(paid) / 60 * rate
+            if workplace.nightPremiumEnabled {
+                let night = Double(nightMinutes(start: shift.start, end: shift.end)) * ratio
+                amount += night / 60 * rate * workplace.nightPremiumRate
+            }
+            if workplace.overtimeEnabled, paid > 480 {
+                amount += Double(paid - 480) / 60 * rate * workplace.overtimeRate
+            }
+            if workplace.holidayPremiumEnabled, JapaneseHolidays.isHoliday(shift.start) {
+                amount += Double(paid) / 60 * rate * workplace.holidayPremiumRate
+            }
+            amount += workplace.transportPerShift
+            return workplace.rounding.apply(amount)
+        }
+    }
+
+    /// Floor worked minutes to the calculation unit (1/5/10/15 min).
+    static func roundedMinutes(_ minutes: Int, unit: Int) -> Int {
+        guard unit > 1 else { return minutes }
+        return (minutes / unit) * unit
     }
 
     /// Minutes of [start, end) that fall inside 22:00–05:00.
@@ -37,14 +76,304 @@ enum WageCalculator {
         let calendar = Calendar.current
         var count = 0
         var cursor = start
-        // Minute-stepping is at most ~1,440 iterations for a 24h shift and
-        // keeps the boundary logic obviously correct.
         while cursor < end {
             let hour = calendar.component(.hour, from: cursor)
             if hour >= 22 || hour < 5 { count += 1 }
             cursor = cursor.addingTimeInterval(60)
         }
         return count
+    }
+}
+
+/// Monthly / yearly totals across workplaces, bonuses and deductions.
+enum PayEngine {
+
+    /// Total pay for a calendar month: hourly+daily shift pay, monthly
+    /// salaries (once, if the workplace has any shift that month or is
+    /// monthly-paid), per-month transport, bonuses, minus deductions.
+    /// Deductions/transport-month apply when the workplace has shifts or a
+    /// monthly salary that month.
+    static func monthTotal(month: Date, shifts: [Shift], workplaces: [Workplace],
+                           bonuses: [BonusEntry]) -> Double {
+        let cal = Calendar.current
+        let monthShifts = shifts.filter { cal.isDate($0.start, equalTo: month, toGranularity: .month) }
+        var total = monthShifts.reduce(0) { $0 + $1.pay }
+        for place in workplaces {
+            let hasShifts = monthShifts.contains { $0.workplace?.id == place.id }
+            let active = hasShifts || place.payType == .monthly
+            guard active else { continue }
+            if place.payType == .monthly { total += place.monthlyWage }
+            total += place.transportPerMonth
+            total -= place.monthlyDeductionsTotal
+        }
+        total += bonuses
+            .filter { cal.isDate($0.date, equalTo: month, toGranularity: .month) }
+            .reduce(0) { $0 + $1.amount }
+        return total
+    }
+
+    static func yearTotal(year: Int, shifts: [Shift], workplaces: [Workplace],
+                          bonuses: [BonusEntry]) -> Double {
+        let cal = Calendar.current
+        var total = 0.0
+        for month in 1...12 {
+            guard let date = cal.date(from: DateComponents(year: year, month: month, day: 1)) else { continue }
+            // Only count months that have started, to avoid projecting
+            // monthly salaries/deductions for the whole future year.
+            if date > Date() && !cal.isDate(date, equalTo: Date(), toGranularity: .month) { continue }
+            total += monthTotal(month: date, shifts: shifts, workplaces: workplaces, bonuses: bonuses)
+        }
+        return total
+    }
+
+    /// Pay split into already-worked vs scheduled (future) for a month.
+    static func workedVsScheduled(month: Date, shifts: [Shift]) -> (worked: Double, scheduled: Double) {
+        let cal = Calendar.current
+        let now = Date()
+        var worked = 0.0, scheduled = 0.0
+        for shift in shifts where cal.isDate(shift.start, equalTo: month, toGranularity: .month) {
+            if shift.end <= now { worked += shift.pay } else { scheduled += shift.pay }
+        }
+        return (worked, scheduled)
+    }
+}
+
+/// Closing-day / payday computation (締め日・給料日).
+enum PaydayCalculator {
+
+    struct PaydayInfo {
+        let periodStart: Date
+        let periodEnd: Date
+        let payday: Date
+    }
+
+    /// The next payday on/after `reference`, with the work period it covers.
+    static func nextPayday(for workplace: Workplace, from reference: Date = Date()) -> PaydayInfo {
+        let cal = Calendar.current
+        let refDay = cal.startOfDay(for: reference)
+        // Scan closing months around the reference date.
+        for offset in -3...4 {
+            guard let anchor = cal.date(byAdding: .month, value: offset, to: refDay) else { continue }
+            let periodEnd = closingDate(inMonthOf: anchor, closingDay: workplace.closingDay)
+            guard let prevAnchor = cal.date(byAdding: .month, value: -1, to: periodEnd) else { continue }
+            let prevClosing = closingDate(inMonthOf: prevAnchor, closingDay: workplace.closingDay)
+            let periodStart = cal.date(byAdding: .day, value: 1, to: prevClosing) ?? prevClosing
+            guard let payAnchor = cal.date(byAdding: .month, value: workplace.payMonthOffset, to: periodEnd) else { continue }
+            var payday = dayInMonth(of: payAnchor, day: workplace.payday)
+            payday = adjust(payday, mode: workplace.holidayAdjustment)
+            if payday >= refDay {
+                return PaydayInfo(periodStart: periodStart, periodEnd: periodEnd, payday: payday)
+            }
+        }
+        return PaydayInfo(periodStart: refDay, periodEnd: refDay, payday: refDay)
+    }
+
+    /// Closing date inside the month containing `date` (0 = month-end).
+    static func closingDate(inMonthOf date: Date, closingDay: Int) -> Date {
+        dayInMonth(of: date, day: closingDay)
+    }
+
+    /// A specific day in a month; 0 (or overflow) means month-end.
+    static func dayInMonth(of date: Date, day: Int) -> Date {
+        let cal = Calendar.current
+        let start = cal.dateInterval(of: .month, for: date)?.start ?? cal.startOfDay(for: date)
+        let days = cal.range(of: .day, in: .month, for: start)?.count ?? 30
+        let target = (day <= 0 || day > days) ? days : day
+        return cal.date(byAdding: .day, value: target - 1, to: start) ?? start
+    }
+
+    static func isBusinessDay(_ date: Date) -> Bool {
+        let weekday = Calendar.current.component(.weekday, from: date)
+        if weekday == 1 || weekday == 7 { return false }
+        return !JapaneseHolidays.isHoliday(date)
+    }
+
+    static func adjust(_ date: Date, mode: HolidayAdjustment) -> Date {
+        guard mode != .none else { return date }
+        let cal = Calendar.current
+        var result = date
+        let step = mode == .previous ? -1 : 1
+        var guardCount = 0
+        while !isBusinessDay(result), guardCount < 10 {
+            result = cal.date(byAdding: .day, value: step, to: result) ?? result
+            guardCount += 1
+        }
+        return result
+    }
+
+    static func describe(_ info: PaydayInfo, symbol: String) -> String {
+        let fmt = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        return "\(info.periodStart.formatted(fmt))–\(info.periodEnd.formatted(fmt)) work → paid \(info.payday.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated)))"
+    }
+}
+
+/// Japanese national holidays, computed algorithmically (fixed dates,
+/// Happy-Monday rules, equinox approximation, substitute & citizen's days).
+enum JapaneseHolidays {
+
+    static func name(for date: Date) -> String? {
+        let cal = Calendar.current
+        let day = cal.startOfDay(for: date)
+        let year = cal.component(.year, from: day)
+        return holidays(year: year)[day]
+    }
+
+    static func isHoliday(_ date: Date) -> Bool { name(for: date) != nil }
+
+    private static var cache: [Int: [Date: String]] = [:]
+
+    static func holidays(year: Int) -> [Date: String] {
+        if let cached = cache[year] { return cached }
+        let cal = Calendar.current
+        var result: [Date: String] = [:]
+        func add(_ month: Int, _ day: Int, _ name: String) {
+            if let date = cal.date(from: DateComponents(year: year, month: month, day: day)) {
+                result[cal.startOfDay(for: date)] = name
+            }
+        }
+        func nthMonday(_ month: Int, _ n: Int, _ name: String) {
+            guard let first = cal.date(from: DateComponents(year: year, month: month, day: 1)) else { return }
+            let weekday = cal.component(.weekday, from: first) // 1 Sun ... 7 Sat
+            let offsetToMonday = (9 - weekday) % 7
+            if let date = cal.date(byAdding: .day, value: offsetToMonday + (n - 1) * 7, to: first) {
+                result[cal.startOfDay(for: date)] = name
+            }
+        }
+        add(1, 1, "New Year's Day")
+        nthMonday(1, 2, "Coming of Age Day")
+        add(2, 11, "Foundation Day")
+        add(2, 23, "Emperor's Birthday")
+        // Vernal equinox (approximation valid 1980–2099)
+        let spring = Int(20.8431 + 0.242194 * Double(year - 1980)) - (year - 1980) / 4
+        add(3, spring, "Vernal Equinox")
+        add(4, 29, "Shōwa Day")
+        add(5, 3, "Constitution Day")
+        add(5, 4, "Greenery Day")
+        add(5, 5, "Children's Day")
+        nthMonday(7, 3, "Marine Day")
+        add(8, 11, "Mountain Day")
+        nthMonday(9, 3, "Respect for the Aged Day")
+        let autumn = Int(23.2488 + 0.242194 * Double(year - 1980)) - (year - 1980) / 4
+        add(9, autumn, "Autumnal Equinox")
+        nthMonday(10, 2, "Sports Day")
+        add(11, 3, "Culture Day")
+        add(11, 23, "Labour Thanksgiving")
+
+        // Citizen's holiday: a weekday sandwiched between two holidays.
+        let sorted = result.keys.sorted()
+        for date in sorted {
+            if let plus2 = cal.date(byAdding: .day, value: 2, to: date),
+               let middle = cal.date(byAdding: .day, value: 1, to: date),
+               result[plus2] != nil, result[middle] == nil {
+                let weekday = cal.component(.weekday, from: middle)
+                if weekday != 1 && weekday != 7 {
+                    result[middle] = "Citizen's Holiday"
+                }
+            }
+        }
+        // Substitute holiday: holiday on Sunday → next non-holiday weekday.
+        for date in sorted where cal.component(.weekday, from: date) == 1 {
+            var candidate = cal.date(byAdding: .day, value: 1, to: date)
+            var guardCount = 0
+            while let c = candidate, result[c] != nil, guardCount < 7 {
+                candidate = cal.date(byAdding: .day, value: 1, to: c)
+                guardCount += 1
+            }
+            if let c = candidate, result[c] == nil {
+                result[c] = "Substitute Holiday"
+            }
+        }
+        cache[year] = result
+        return result
+    }
+}
+
+/// Local notifications: shift reminders and payday notices.
+enum NotificationManager {
+
+    static func requestAuthorization() {
+        UNUserNotificationCenter.current()
+            .requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    /// Reschedule reminders for upcoming shifts (1 hour before) and the
+    /// next payday per workplace (09:00 on the day). Clears our old ones.
+    static func reschedule(shifts: [Shift], workplaces: [Workplace],
+                           shiftReminders: Bool, paydayNotices: Bool,
+                           currencySymbol: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { pending in
+            let ours = pending.map(\.identifier).filter {
+                $0.hasPrefix("shift-") || $0.hasPrefix("payday-")
+            }
+            center.removePendingNotificationRequests(withIdentifiers: ours)
+
+            let now = Date()
+            if shiftReminders {
+                for shift in shifts.filter({ $0.start > now }).prefix(30) {
+                    let fire = shift.start.addingTimeInterval(-3600)
+                    guard fire > now else { continue }
+                    let content = UNMutableNotificationContent()
+                    content.title = "Shift in 1 hour"
+                    content.body = "\(shift.displayName) · \(shift.start.formatted(date: .omitted, time: .shortened))–\(shift.end.formatted(date: .omitted, time: .shortened))"
+                    content.sound = .default
+                    let comps = Calendar.current.dateComponents(
+                        [.year, .month, .day, .hour, .minute], from: fire)
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+                    center.add(UNNotificationRequest(
+                        identifier: "shift-\(shift.id.uuidString)",
+                        content: content, trigger: trigger))
+                }
+            }
+            if paydayNotices {
+                for place in workplaces {
+                    let info = PaydayCalculator.nextPayday(for: place)
+                    guard let fire = Calendar.current.date(
+                        bySettingHour: 9, minute: 0, second: 0, of: info.payday),
+                        fire > now else { continue }
+                    let content = UNMutableNotificationContent()
+                    content.title = "Payday — \(place.name)"
+                    content.body = PaydayCalculator.describe(info, symbol: currencySymbol)
+                    content.sound = .default
+                    let comps = Calendar.current.dateComponents(
+                        [.year, .month, .day, .hour, .minute], from: fire)
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+                    center.add(UNNotificationRequest(
+                        identifier: "payday-\(place.id.uuidString)",
+                        content: content, trigger: trigger))
+                }
+            }
+        }
+    }
+}
+
+/// CSV export of shifts and pay.
+enum CSVExporter {
+    static func makeCSV(shifts: [Shift], bonuses: [BonusEntry]) -> String {
+        var lines = ["Date,Workplace,Label,Start,End,Break(min),Paid hours,Pay,Paid leave,Memo"]
+        let dateFmt = DateFormatter()
+        dateFmt.dateFormat = "yyyy-MM-dd"
+        let timeFmt = DateFormatter()
+        timeFmt.dateFormat = "HH:mm"
+        for shift in shifts.sorted(by: { $0.start < $1.start }) {
+            let memo = shift.memo.replacingOccurrences(of: ",", with: " ")
+            let name = shift.displayName.replacingOccurrences(of: ",", with: " ")
+            lines.append([
+                dateFmt.string(from: shift.start), name, shift.label.title,
+                timeFmt.string(from: shift.start), timeFmt.string(from: shift.end),
+                "\(shift.breakMinutes)", String(format: "%.2f", shift.paidHours),
+                "\(Int(shift.pay.rounded()))", shift.isPaidLeave ? "yes" : "no", memo
+            ].joined(separator: ","))
+        }
+        for bonus in bonuses.sorted(by: { $0.date < $1.date }) {
+            let title = bonus.title.replacingOccurrences(of: ",", with: " ")
+            lines.append([
+                dateFmt.string(from: bonus.date),
+                (bonus.workplace?.name ?? "").replacingOccurrences(of: ",", with: " "),
+                "Bonus", "", "", "0", "0", "\(Int(bonus.amount.rounded()))", "no", title
+            ].joined(separator: ","))
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
