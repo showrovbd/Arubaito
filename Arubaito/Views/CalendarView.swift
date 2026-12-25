@@ -69,6 +69,11 @@ struct CalendarView: View {
                 .padding(.bottom, 24)
             }
             .background(DS.pageBackground)
+            .overlay(alignment: .bottomTrailing) {
+                addMenu(day: selectedDay ?? Date(), prominent: true)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 16)
+            }
             .navigationTitle("Arubaito")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -489,7 +494,7 @@ struct CalendarView: View {
 
     // MARK: - Add menu
 
-    private func addMenu(day: Date) -> some View {
+    private func addMenu(day: Date, prominent: Bool = false) -> some View {
         Menu {
             Button { addingShiftOn = day } label: {
                 Label(L.t("Add shift", "শিফট যোগ করো"), systemImage: "briefcase.fill")
@@ -510,8 +515,16 @@ struct CalendarView: View {
                 Label(L.t("Add memo", "মেমো যোগ করো"), systemImage: "note.text")
             }
         } label: {
-            Image(systemName: "plus.circle.fill")
-                .font(.title3)
+            if prominent {
+                Image(systemName: "plus")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 58, height: 58)
+                    .glassSurface(cornerRadius: 29)
+            } else {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+            }
         }
         .accessibilityLabel(L.t("Add", "যোগ করো"))
     }
