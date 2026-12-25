@@ -71,17 +71,28 @@ enum WageCalculator {
     }
 
     /// Minutes of [start, end) that fall inside 22:00–05:00.
+    /// Analytic interval intersection: one [22:00, next-day 05:00) window
+    /// per calendar day overlapped, instead of stepping minute by minute.
+    /// Matches the old loop exactly for minute-aligned times (all shifts),
+    /// including overnight and multi-day spans.
     static func nightMinutes(start: Date, end: Date) -> Int {
         guard end > start else { return 0 }
-        let calendar = Calendar.current
-        var count = 0
-        var cursor = start
-        while cursor < end {
-            let hour = calendar.component(.hour, from: cursor)
-            if hour >= 22 || hour < 5 { count += 1 }
-            cursor = cursor.addingTimeInterval(60)
+        let cal = Calendar.current
+        var seconds = 0.0
+        // Start a day early: last night's window runs until 05:00 today.
+        var day = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: start)) ?? start
+        while day < end {
+            if let windowStart = cal.date(bySettingHour: 22, minute: 0, second: 0, of: day),
+               let nextDay = cal.date(byAdding: .day, value: 1, to: day),
+               let windowEnd = cal.date(bySettingHour: 5, minute: 0, second: 0, of: nextDay) {
+                let lo = max(start, windowStart)
+                let hi = min(end, windowEnd)
+                if hi > lo { seconds += hi.timeIntervalSince(lo) }
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
         }
-        return count
+        return Int(seconds / 60)
     }
 }
 
@@ -93,35 +104,75 @@ enum PayEngine {
     /// monthly-paid), per-month transport, bonuses, minus deductions.
     /// Deductions/transport-month apply when the workplace has shifts or a
     /// monthly salary that month.
-    static func monthTotal(month: Date, shifts: [Shift], workplaces: [Workplace],
-                           bonuses: [BonusEntry]) -> Double {
-        let cal = Calendar.current
-        let monthShifts = shifts.filter { cal.isDate($0.start, equalTo: month, toGranularity: .month) }
-        var total = monthShifts.reduce(0) { $0 + $1.pay }
-        for place in workplaces {
-            let hasShifts = monthShifts.contains { $0.workplace?.id == place.id }
-            let active = hasShifts || place.payType == .monthly
-            guard active else { continue }
+    /// (year, month) as plain ints — far cheaper than
+    /// `Calendar.isDate(_:equalTo:toGranularity:)` inside loops.
+    private static func yearMonth(of date: Date, cal: Calendar) -> (Int, Int) {
+        let c = cal.dateComponents([.year, .month], from: date)
+        return (c.year ?? 0, c.month ?? 0)
+    }
+
+    /// Workplace fixed amounts for one month. A workplace is active when it
+    /// has shifts that month or is monthly-paid; monthly salary, per-month
+    /// transport and deductions apply only then.
+    private static func fixedTotal(workplaces: [Workplace],
+                                   activeIDs: Set<UUID>) -> Double {
+        var total = 0.0
+        for place in workplaces where activeIDs.contains(place.id) || place.payType == .monthly {
             if place.payType == .monthly { total += place.monthlyWage }
             total += place.transportPerMonth
             total -= place.monthlyDeductionsTotal
         }
-        total += bonuses
-            .filter { cal.isDate($0.date, equalTo: month, toGranularity: .month) }
-            .reduce(0) { $0 + $1.amount }
         return total
+    }
+
+    static func monthTotal(month: Date, shifts: [Shift], workplaces: [Workplace],
+                           bonuses: [BonusEntry]) -> Double {
+        let cal = Calendar.current
+        let (year, mon) = yearMonth(of: month, cal: cal)
+        var total = 0.0
+        var activeIDs = Set<UUID>()
+        for shift in shifts {
+            let (y, m) = yearMonth(of: shift.start, cal: cal)
+            guard y == year, m == mon else { continue }
+            total += shift.pay
+            if let id = shift.workplace?.id { activeIDs.insert(id) }
+        }
+        for bonus in bonuses {
+            let (y, m) = yearMonth(of: bonus.date, cal: cal)
+            if y == year, m == mon { total += bonus.amount }
+        }
+        return total + fixedTotal(workplaces: workplaces, activeIDs: activeIDs)
     }
 
     static func yearTotal(year: Int, shifts: [Shift], workplaces: [Workplace],
                           bonuses: [BonusEntry]) -> Double {
         let cal = Calendar.current
+        let (currentYear, currentMonth) = yearMonth(of: Date(), cal: cal)
+        // Only count months that have started, to avoid projecting monthly
+        // salaries/deductions for the whole future year.
+        let lastMonth = year < currentYear ? 12 : (year == currentYear ? currentMonth : 0)
+        guard lastMonth > 0 else { return 0 }
+
+        // Single pass: group shift pay, active workplaces and bonuses by
+        // month (1...12), instead of re-filtering everything 12 times.
+        var shiftPay = [Double](repeating: 0, count: 13)
+        var bonusPay = [Double](repeating: 0, count: 13)
+        var activeIDs = [Set<UUID>](repeating: [], count: 13)
+        for shift in shifts {
+            let (y, m) = yearMonth(of: shift.start, cal: cal)
+            guard y == year, m >= 1, m <= lastMonth else { continue }
+            shiftPay[m] += shift.pay
+            if let id = shift.workplace?.id { activeIDs[m].insert(id) }
+        }
+        for bonus in bonuses {
+            let (y, m) = yearMonth(of: bonus.date, cal: cal)
+            guard y == year, m >= 1, m <= lastMonth else { continue }
+            bonusPay[m] += bonus.amount
+        }
         var total = 0.0
-        for month in 1...12 {
-            guard let date = cal.date(from: DateComponents(year: year, month: month, day: 1)) else { continue }
-            // Only count months that have started, to avoid projecting
-            // monthly salaries/deductions for the whole future year.
-            if date > Date() && !cal.isDate(date, equalTo: Date(), toGranularity: .month) { continue }
-            total += monthTotal(month: date, shifts: shifts, workplaces: workplaces, bonuses: bonuses)
+        for month in 1...lastMonth {
+            total += shiftPay[month] + bonusPay[month]
+                + fixedTotal(workplaces: workplaces, activeIDs: activeIDs[month])
         }
         return total
     }
@@ -129,9 +180,12 @@ enum PayEngine {
     /// Pay split into already-worked vs scheduled (future) for a month.
     static func workedVsScheduled(month: Date, shifts: [Shift]) -> (worked: Double, scheduled: Double) {
         let cal = Calendar.current
+        let (year, mon) = yearMonth(of: month, cal: cal)
         let now = Date()
         var worked = 0.0, scheduled = 0.0
-        for shift in shifts where cal.isDate(shift.start, equalTo: month, toGranularity: .month) {
+        for shift in shifts {
+            let (y, m) = yearMonth(of: shift.start, cal: cal)
+            guard y == year, m == mon else { continue }
             if shift.end <= now { worked += shift.pay } else { scheduled += shift.pay }
         }
         return (worked, scheduled)
@@ -221,8 +275,13 @@ enum JapaneseHolidays {
     static func isHoliday(_ date: Date) -> Bool { name(for: date) != nil }
 
     private static var cache: [Int: [Date: String]] = [:]
+    private static let cacheLock = NSLock()
 
     static func holidays(year: Int) -> [Date: String] {
+        // Computed at most once per year; the lock keeps concurrent
+        // callers (views + notifications) from racing the cache.
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         if let cached = cache[year] { return cached }
         let cal = Calendar.current
         var result: [Date: String] = [:]
@@ -310,12 +369,20 @@ enum NotificationManager {
 
             let now = Date()
             if shiftReminders {
-                for shift in shifts.filter({ $0.start > now }).prefix(30) {
+                // Nearest 30 upcoming shifts only (iOS caps pending
+                // notifications at 64 anyway); sort once, format in-loop
+                // only for those actually scheduled.
+                let upcoming = shifts
+                    .filter { $0.start > now }
+                    .sorted { $0.start < $1.start }
+                    .prefix(30)
+                let timeFormat = Date.FormatStyle(date: .omitted, time: .shortened)
+                for shift in upcoming {
                     let fire = shift.start.addingTimeInterval(-3600)
                     guard fire > now else { continue }
                     let content = UNMutableNotificationContent()
                     content.title = "Shift in 1 hour"
-                    content.body = "\(shift.displayName) · \(shift.start.formatted(date: .omitted, time: .shortened))–\(shift.end.formatted(date: .omitted, time: .shortened))"
+                    content.body = "\(shift.displayName) · \(shift.start.formatted(timeFormat))–\(shift.end.formatted(timeFormat))"
                     content.sound = .default
                     let comps = Calendar.current.dateComponents(
                         [.year, .month, .day, .hour, .minute], from: fire)
@@ -378,12 +445,22 @@ enum CSVExporter {
 }
 
 enum MoneyFormatter {
+    /// One shared formatter — allocating a NumberFormatter per call is
+    /// expensive and this runs for every money label on screen. The lock
+    /// guards it since NumberFormatter is not thread-safe.
+    private static let formatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 0
+        return f
+    }()
+    private static let lock = NSLock()
+
     static func string(_ amount: Double, symbol: String) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        let number = formatter.string(from: NSNumber(value: amount.rounded())) ?? "\(Int(amount.rounded()))"
-        return "\(symbol)\(number)"
+        lock.lock()
+        let number = formatter.string(from: NSNumber(value: amount.rounded()))
+        lock.unlock()
+        return "\(symbol)\(number ?? "\(Int(amount.rounded()))")"
     }
 
     static func hours(_ hours: Double) -> String {
