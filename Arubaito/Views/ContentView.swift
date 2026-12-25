@@ -14,15 +14,13 @@ struct ContentView: View {
     var body: some View {
         TabView {
             CalendarView()
-                .tabItem { Label(L.t("Calendar", "ক্যালেন্ডার"), systemImage: "calendar") }
+                .tabItem { Label(L.t("Shift", "শিফট"), systemImage: "calendar") }
             SalaryView()
-                .tabItem { Label(L.t("Salary", "বেতন"), systemImage: "yensign.circle.fill") }
-            WorkplacesView()
-                .tabItem { Label(L.t("Workplaces", "কাজের জায়গা"), systemImage: "building.2") }
+                .tabItem { Label(L.t("Salary", "বেতন"), systemImage: "yensign.circle") }
             AnalyticsView()
-                .tabItem { Label(L.t("Analytics", "হিসাব"), systemImage: "chart.bar.fill") }
+                .tabItem { Label(L.t("Analytics", "হিসাব"), systemImage: "chart.bar") }
             SettingsView()
-                .tabItem { Label(L.t("Settings", "সেটিংস"), systemImage: "gearshape.fill") }
+                .tabItem { Label(L.t("Menu", "মেনু"), systemImage: "line.3.horizontal") }
         }
         .id(language)
         .tint(AppTheme.current(themeRaw).color)
