@@ -238,26 +238,24 @@ struct SettingsView: View {
         Section {
             Toggle(L.t("Work-day reminder (10:00 AM)", "কাজের দিনের রিমাইন্ডার (সকাল ১০টা)"), isOn: $workDayReminder).tint(DS.accent)
             Toggle(L.t("Leave-home alert (train)", "বাসা থেকে বের হওয়ার অ্যালার্ট (ট্রেন)"), isOn: $leaveHomeAlert).tint(DS.accent)
-            HStack {
-                Text(L.t("Home station", "বাসার স্টেশন"))
-                Spacer()
-                TextField("Station (e.g. Ikebukuro)", text: $homeStation)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 190)
-                    .refValuePill()
-            }
+            StationAutocompleteField(
+                label: L.t("Home station", "বাসার স্টেশন"),
+                placeholder: "Station (e.g. Ikebukuro)",
+                text: $homeStation,
+                noKeyHint: L.t("Add the Google Maps API key below for station suggestions like Google Maps.",
+                               "Google Maps-এর মতো স্টেশন সাজেশনের জন্য নিচে Google Maps API key বসাও।"))
             VStack(alignment: .leading, spacing: 6) {
-                Text(L.t("Google Routes API key (real-time trains)",
-                         "Google Routes API key (রিয়েল-টাইম ট্রেন)"))
+                Text(L.t("Google Maps API key (real-time trains + station search)",
+                         "Google Maps API key (রিয়েল-টাইম ট্রেন + স্টেশন খোঁজা)"))
                 SecureField("AIza…", text: $googleMapsAPIKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .refValuePill()
                 Text(googleMapsAPIKey.trimmingCharacters(in: .whitespaces).isEmpty
-                     ? L.t("Optional. Enable the Routes API in Google Cloud and paste your key here; leave-home alerts will show the exact train. Without it, travel-time estimates are used.",
-                           "ঐচ্ছিক। Google Cloud-এ Routes API চালু করে key এখানে বসাও; বাসা থেকে বের হওয়ার অ্যালার্টে ঠিক কোন ট্রেন ধরতে হবে তা দেখাবে। না থাকলে আনুমানিক সময় ব্যবহার হবে।")
-                     : L.t("Real-time trains on — plans refresh when the app opens.",
-                           "রিয়েল-টাইম ট্রেন চালু — app খুললেই আপডেট হবে।"))
+                     ? L.t("Optional. In Google Cloud, enable BOTH the Routes API and the Places API (New), then paste your key here. Leave-home alerts will show the exact train, and station fields will suggest names like Google Maps. Without it, travel-time estimates are used.",
+                           "ঐচ্ছিক। Google Cloud-এ Routes API আর Places API (New) দুটোই চালু করে key এখানে বসাও। বাসা থেকে বের হওয়ার অ্যালার্টে ঠিক কোন ট্রেন ধরতে হবে তা দেখাবে, আর স্টেশনের ঘরে Google Maps-এর মতো নাম সাজেস্ট করবে। না থাকলে আনুমানিক সময় ব্যবহার হবে।")
+                     : L.t("Real-time trains and station search on — make sure BOTH the Routes API and Places API (New) are enabled in Google Cloud. Plans refresh when the app opens.",
+                           "রিয়েল-টাইম ট্রেন আর স্টেশন খোঁজা চালু — Google Cloud-এ Routes API আর Places API (New) দুটোই চালু আছে কিনা দেখে নাও। App খুললেই আপডেট হবে।"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders).tint(DS.accent)
@@ -283,10 +281,13 @@ struct SettingsView: View {
         .onChange(of: homeStation) { _, _ in
             // Debounce: reschedule once typing pauses, and never
             // prompt for permission just for editing the station.
+            // A new home station also invalidates cached train
+            // plans, so refetch them before rescheduling.
             homeStationRescheduleTask?.cancel()
             homeStationRescheduleTask = Task {
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 guard !Task.isCancelled else { return }
+                _ = await TransitService.refreshUpcoming(shifts: shifts)
                 rescheduleNotifications(requestAuthorization: false)
             }
         }

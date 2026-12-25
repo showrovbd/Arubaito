@@ -504,17 +504,20 @@ struct CalendarView: View {
         if let shift = data.selectedShifts.first(where: { $0.start > Date() }),
            let plan = TransitService.cachedPlan(shiftID: shift.id,
                                                 shiftStart: shift.start) {
-            HStack(spacing: 10) {
-                Image(systemName: "tram.fill")
-                    .foregroundStyle(DS.accentDark)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(plan.summary)
-                        .font(.system(size: 14, weight: .semibold))
-                    Text(L.t("Arrives \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)",
-                             "পৌঁছাবে \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)"))
-                        .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "tram.fill")
+                        .foregroundStyle(DS.accentDark)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(plan.summary)
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(L.t("Arrives \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)",
+                                 "পৌঁছাবে \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
-                Spacer()
+                RouteMapView(plan: plan)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,0 +1,150 @@
+import SwiftUI
+
+/// Station text field with Google Maps-style suggestions (Places API
+/// (New), same API key as real-time trains). Typing shows a dropdown
+/// of matching stations/locations; tapping one fills the exact name.
+/// Without an API key it is a plain field with a hint — free typing
+/// always works either way.
+///
+/// Used for the home station (Settings) and each workplace's work
+/// station (Workplaces editor), in the reference label-left /
+/// value-pill-right row style.
+struct StationAutocompleteField: View {
+    let label: String
+    let placeholder: String
+    @Binding var text: String
+    /// Shown under the field when no API key is set yet.
+    var noKeyHint: String = L.t(
+        "Add your Google Maps API key in Menu > Notifications for station suggestions.",
+        "স্টেশনের সাজেশনের জন্য Menu > Notifications-এ Google Maps API key বসাও।")
+
+    @FocusState private var isFocused: Bool
+    @State private var suggestions: [PlacesAutocompleteService.Suggestion] = []
+    @State private var sessionToken = UUID()
+    /// Text as filled by tapping a suggestion — suppresses an
+    /// immediate re-search for the just-chosen name.
+    @State private var selectedText: String?
+    @State private var isSearching = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label)
+                Spacer()
+                TextField(placeholder, text: $text)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .focused($isFocused)
+                    .frame(maxWidth: 190)
+                    .refValuePill()
+            }
+            if isFocused, !suggestions.isEmpty {
+                suggestionList
+            } else if isFocused, isSearching {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(L.t("Searching stations…", "স্টেশন খুঁজছে…"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !TransitService.hasKey {
+                Label(noKeyHint, systemImage: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: text) { await search() }
+        .onChange(of: isFocused) { _, focused in
+            if focused {
+                // New Places session per editing session.
+                sessionToken = UUID()
+            } else {
+                // Small delay so a tap on a suggestion lands before
+                // the dropdown disappears.
+                Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    if !isFocused { suggestions = [] }
+                }
+            }
+        }
+    }
+
+    private var suggestionList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                if index > 0 {
+                    Divider().padding(.leading, 40)
+                }
+                Button {
+                    select(suggestion)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tram.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DS.accentDark)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(suggestion.title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if let subtitle = suggestion.subtitle {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(DS.cardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(DS.hairline, lineWidth: 0.5)
+        )
+    }
+
+    private func select(_ suggestion: PlacesAutocompleteService.Suggestion) {
+        selectedText = suggestion.title
+        text = suggestion.title
+        suggestions = []
+        // Selection ends the Places session; next edit gets a new one.
+        sessionToken = UUID()
+        Haptics.selection()
+    }
+
+    /// Debounced (300 ms) suggestion fetch. `.task(id: text)` cancels
+    /// the previous run on every keystroke, so only the latest query
+    /// reaches the network.
+    private func search() async {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isFocused, TransitService.hasKey,
+              query.count >= 2, query != selectedText
+        else {
+            if query.count < 2 { suggestions = [] }
+            return
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard !Task.isCancelled, isFocused else { return }
+        isSearching = true
+        let results = await PlacesAutocompleteService.suggestions(
+            for: query, sessionToken: sessionToken)
+        isSearching = false
+        guard !Task.isCancelled else { return }
+        // Ignore stale answers if the text moved on meanwhile.
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines) == query
+        else { return }
+        suggestions = results
+    }
+}

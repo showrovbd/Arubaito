@@ -329,14 +329,10 @@ struct WorkplaceEditorView: View {
     @ViewBuilder
     private var commuteSection: some View {
         Section {
-            HStack {
-                Text(L.t("Work station", "কাজের স্টেশন"))
-                Spacer()
-                TextField("Station (e.g. Shinjuku)", text: $workStation)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 190)
-                    .refValuePill()
-            }
+            StationAutocompleteField(
+                label: L.t("Work station", "কাজের স্টেশন"),
+                placeholder: "Station (e.g. Shinjuku)",
+                text: $workStation)
             HStack {
                 Text(L.t("Travel time", "যাতায়াতের সময়"))
                 Spacer()
@@ -362,7 +358,7 @@ struct WorkplaceEditorView: View {
         } header: {
             Text(L.t("Commute", "যাতায়াত"))
         } footer: {
-            Text("Set your home station in Menu > Notifications and turn on the leave-home alert. You will be notified 10 minutes before you must leave; tapping the notification opens Google Maps transit directions.")
+            Text("Set your home station in Menu > Notifications and turn on the leave-home alert. You will be notified 10 minutes before you must leave; tapping the notification opens Google Maps transit directions. Station suggestions need the Google Maps API key (Routes API + Places API (New) enabled) in Menu > Notifications.")
         }
     }
 
@@ -583,6 +579,15 @@ struct WorkplaceEditorView: View {
         let places = workplaces.contains { $0.id == place.id }
             ? workplaces : workplaces + [place]
         ReminderManager.reschedule(shifts: shifts, workplaces: places)
+        // Work station may have changed: refetch real-time plans,
+        // then reschedule with the fresh leave-by times.
+        let currentShifts = shifts
+        Task {
+            if await TransitService.refreshUpcoming(shifts: currentShifts) {
+                ReminderManager.reschedule(shifts: currentShifts,
+                                           workplaces: places)
+            }
+        }
         dismiss()
     }
 }
