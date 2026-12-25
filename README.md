@@ -7,30 +7,54 @@ feature that app doesn't have: a **student visa hours guard**.
 
 ## Features
 
-- **Month calendar** — custom grid with colour-coded shift chips (time or
-  workplace name), today highlight, swipe / arrows to change month, tap a
-  day to see its shifts.
-- **Shifts** — add/edit/delete, 15-minute time steps, break minutes, memo,
-  overnight shifts (end time earlier than start = ends next day).
-- **Workplaces** — name, hourly wage (¥), colour palette + custom colour,
-  per-workplace night-premium toggle.
-- **Pay calculation** — (duration − break) × hourly wage, plus Japan's
-  statutory **+25% late-night premium for 22:00–05:00** when enabled.
-  Breaks are deducted proportionally across day/night minutes.
-- **Monthly summary** — expected pay, total hours, shift count, in a
-  gradient header that follows the displayed month.
-- **Analytics** — income-by-workplace bar chart (Swift Charts), hours per
-  workplace, last-6-months pay trend.
-- **Student hours guard** — weekly paid-hours ring against a configurable
-  limit (default **28h**; **break mode 40h** toggle for school holidays),
-  with orange/red warnings as you approach or pass the limit.
-- **Settings** — week start day, currency symbol (¥/$/€/৳), show time on
-  calendar, student-limit options.
-- **Widgets** — small/medium home-screen widget with this month's pay,
-  today's shift and the next shift. Data is shared through an App Group
-  (`group.com.showrov.arubaito`) snapshot written by the app.
+Modelled on the Japanese "シフマネ" (Shift Manager) feature set, with a
+cleaner, more modern UI — and everything the reference locks behind
+premium is free. No ads, no subscription, no account; all data stays on
+the phone (SwiftData). **English by default, with a simple Bangla (বাংলা)
+option in Settings** that switches the whole UI at runtime.
 
-No ads, no subscription, no account. All data stays on the phone (SwiftData).
+- **Calendar** — month grid with Japanese national holidays (red, named),
+  colour-coded shift chips or dots (display mode setting), label colours,
+  swipe/arrows to change month, haptics, gradient summary header with
+  worked vs scheduled split, and a **+ add menu**: shift, quick add,
+  recurring shift, bonus/allowance, plan, day memo.
+- **Shifts** — add/edit/delete, 15-minute steps or tenkey numeric entry,
+  break, memo, overnight, label (Early/Mid/Late/Night/Help/Training),
+  paid leave (有給), per-shift allowance/deduction (±), manual pay
+  override, spot baito (no workplace, name + amount), save as favorite.
+- **Quick add** — favorite shift templates + recent-shift history,
+  one tap to add to the selected day.
+- **Recurring shifts** — weekly weekday pattern over a date range.
+- **Workplaces** — hourly / daily / monthly-salary pay types; closing day
+  (締め日), pay-month offset, payday, holiday adjustment (previous/next
+  business day) with computed next payday + covered period; transport
+  allowance per shift and per month; monthly deductions (天引き);
+  night/overtime/holiday premium toggles and rates; calculation unit
+  (1/5/10/15 min) and sub-yen rounding; **raise history** (wage effective
+  from a date — shifts use the rate in effect on their date).
+- **Pay calculation** — base pay plus stacking premiums: late-night
+  22:00–05:00 (+25% default), overtime over 8h/day (+25%), national
+  holiday (+35%); monthly salary, transport, bonuses and deductions are
+  folded into monthly totals.
+- **Salary tab** — month/year toggle, animated income-goal ring,
+  worked vs scheduled split bar, per-workplace breakdown with
+  closing/payday info, upcoming paydays.
+- **Analytics** — Summary, **income-wall simulation** (壁シミュ: annual
+  projection vs ¥1.03M / ¥1.06M / ¥1.30M with remaining headroom), Income
+  detail, and Work (hours, work days, night hours) tabs with animated
+  Swift Charts.
+- **Student hours guard** — weekly paid-hours ring against a configurable
+  limit (default **28h**; **break mode 40h**), orange/red warnings.
+- **Settings & tools** — language (English/বাংলা), theme colours, calendar
+  display mode, week start, currency, monthly goal, tenkey input, spot
+  baito toggle, shift-reminder and payday notifications (local), shift
+  list, work-hours summary, calculator (電卓), CSV export via share sheet,
+  re-runnable onboarding. Text follows iOS Dynamic Type.
+- **Onboarding** — 5-step first-launch setup (welcome, theme, calendar
+  style, basics, first workplace — skippable).
+- **Widgets** — small/medium home-screen widget with this month's pay,
+  today's shift and the next shift, via an App Group
+  (`group.com.showrov.arubaito`) snapshot.
 
 ## Building an IPA without a Mac (GitHub Actions)
 
