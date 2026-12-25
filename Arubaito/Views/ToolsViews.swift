@@ -205,7 +205,7 @@ struct CalculatorView: View {
                 Spacer()
             }
             .padding(16)
-            .background(Color(.systemGroupedBackground))
+            .background(DS.pageBackground)
             .navigationTitle(L.t("Calculator", "ক্যালকুলেটর"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
