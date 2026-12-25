@@ -25,6 +25,11 @@ struct StationAutocompleteField: View {
     /// immediate re-search for the just-chosen name.
     @State private var selectedText: String?
     @State private var isSearching = false
+    /// Plain reason the last search produced nothing (Places API not
+    /// enabled, bad key, quota…), shown under the field so the user
+    /// can self-diagnose instead of guessing.
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -47,6 +52,14 @@ struct StationAutocompleteField: View {
                     Text(L.t("Searching stations…", "স্টেশন খুঁজছে…"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            } else if isFocused, let statusMessage {
+                Label(statusMessage,
+                      systemImage: statusIsError
+                        ? "exclamationmark.triangle.fill"
+                        : "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(statusIsError ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !TransitService.hasKey {
                 Label(noKeyHint, systemImage: "magnifyingglass")
@@ -54,7 +67,9 @@ struct StationAutocompleteField: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: text) { await search() }
+        // Focus is part of the id so tapping into a prefilled field
+        // (text unchanged) still triggers a search.
+        .task(id: "\(text)|\(isFocused)") { await search() }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 // New Places session per editing session.
@@ -119,6 +134,7 @@ struct StationAutocompleteField: View {
         selectedText = suggestion.title
         text = suggestion.title
         suggestions = []
+        statusMessage = nil
         // Selection ends the Places session; next edit gets a new one.
         sessionToken = UUID()
         Haptics.selection()
@@ -129,22 +145,48 @@ struct StationAutocompleteField: View {
     /// reaches the network.
     private func search() async {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isFocused, TransitService.hasKey,
-              query.count >= 2, query != selectedText
-        else {
-            if query.count < 2 { suggestions = [] }
+        guard isFocused else { return }
+        guard query != selectedText else {
+            suggestions = []
+            statusMessage = nil
+            return
+        }
+        guard query.count >= 2 else {
+            suggestions = []
+            statusMessage = query.isEmpty ? nil : L.t(
+                "Type at least 2 letters for station suggestions.",
+                "স্টেশন সাজেশনের জন্য কমপক্ষে ২টা অক্ষর টাইপ করো।")
+            statusIsError = false
             return
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
         guard !Task.isCancelled, isFocused else { return }
         isSearching = true
-        let results = await PlacesAutocompleteService.suggestions(
+        statusMessage = nil
+        let result = await PlacesAutocompleteService.suggestions(
             for: query, sessionToken: sessionToken)
-        isSearching = false
         guard !Task.isCancelled else { return }
-        // Ignore stale answers if the text moved on meanwhile.
+        // Ignore stale answers if the text moved on meanwhile; the
+        // newer search owns isSearching/status then.
         guard text.trimmingCharacters(in: .whitespacesAndNewlines) == query
         else { return }
-        suggestions = results
+        isSearching = false
+        switch result {
+        case .success(let results):
+            suggestions = results
+            if results.isEmpty {
+                statusMessage = L.t(
+                    "No stations found for \"\(query)\". Try another spelling.",
+                    "\"\(query)\"-এর জন্য কোনো স্টেশন পাওয়া যায়নি। অন্য বানান চেষ্টা করো।")
+                statusIsError = false
+            } else {
+                statusMessage = nil
+            }
+        case .failure(let error):
+            suggestions = []
+            // The no-key hint below the field already covers .noKey.
+            statusMessage = error == .noKey ? nil : error.message
+            statusIsError = true
+        }
     }
 }
