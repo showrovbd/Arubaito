@@ -164,7 +164,7 @@ struct ShiftEditorView: View {
                     if isOvernight {
                         Label(L.t("Overnight — ends the next day", "রাতের শিফট — পরের দিন শেষ"), systemImage: "moon.fill")
                             .font(.caption)
-                            .foregroundStyle(.indigo)
+                            .foregroundStyle(.secondary)
                     }
                     Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
                     Toggle("Paid leave (有給)", isOn: $isPaidLeave)
