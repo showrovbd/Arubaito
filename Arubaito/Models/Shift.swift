@@ -91,6 +91,25 @@ final class Shift {
     /// Pay for this shift alone. Monthly-salary workplaces contribute their
     /// salary once per month in `PayEngine` totals, so a single shift is 0
     /// here (plus any per-shift adjustment / transport).
+    /// Identity for exact-duplicate detection: two shifts with the same
+    /// key are indistinguishable copies (e.g. from repeated Save taps
+    /// while the app was hanging).
+    var duplicateKey: ShiftDuplicateKey {
+        ShiftDuplicateKey(
+            start: start.timeIntervalSinceReferenceDate,
+            end: end.timeIntervalSinceReferenceDate,
+            breakMinutes: breakMinutes,
+            memo: memo,
+            workplaceID: workplace?.id,
+            labelRaw: labelRaw,
+            isPaidLeave: isPaidLeave,
+            adjustmentAmount: adjustmentAmount,
+            manualPayEnabled: manualPayEnabled,
+            manualPay: manualPay,
+            spotName: spotName,
+            spotAmount: spotAmount)
+    }
+
     var pay: Double {
         if manualPayEnabled {
             return manualPay + adjustmentAmount
@@ -99,5 +118,52 @@ final class Shift {
             return spotAmount + adjustmentAmount
         }
         return WageCalculator.shiftPay(shift: self, workplace: workplace) + adjustmentAmount
+    }
+}
+
+struct ShiftDuplicateKey: Hashable {
+    let start: TimeInterval
+    let end: TimeInterval
+    let breakMinutes: Int
+    let memo: String
+    let workplaceID: UUID?
+    let labelRaw: String
+    let isPaidLeave: Bool
+    let adjustmentAmount: Double
+    let manualPayEnabled: Bool
+    let manualPay: Double
+    let spotName: String
+    let spotAmount: Double
+}
+
+/// Removes exact-duplicate shifts (same start, end, workplace, label,
+/// memo and pay fields), keeping the first copy of each.
+enum ShiftDuplicateCleanup {
+    /// How many shifts would be removed as duplicates.
+    static func duplicateCount(in shifts: [Shift]) -> Int {
+        var seen = Set<ShiftDuplicateKey>()
+        var count = 0
+        for shift in shifts {
+            if !seen.insert(shift.duplicateKey).inserted { count += 1 }
+        }
+        return count
+    }
+
+    /// Deletes every exact duplicate beyond the first copy.
+    /// Returns how many shifts were deleted.
+    @discardableResult
+    static func removeDuplicates(in context: ModelContext) throws -> Int {
+        let descriptor = FetchDescriptor<Shift>(
+            sortBy: [SortDescriptor(\.start)])
+        let shifts = try context.fetch(descriptor)
+        var seen = Set<ShiftDuplicateKey>()
+        var removed = 0
+        for shift in shifts {
+            if seen.insert(shift.duplicateKey).inserted { continue }
+            context.delete(shift)
+            removed += 1
+        }
+        if removed > 0 { try context.save() }
+        return removed
     }
 }
