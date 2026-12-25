@@ -278,9 +278,16 @@ enum ReminderManager {
     private static func leaveHomeCandidate(shift: Shift, homeStation: String,
                                            now: Date) -> Candidate? {
         let workplace = shift.workplace
-        guard hasCommute(workplace: workplace, homeStation: homeStation),
-              let workplace,
-              let leaveByDate = leaveBy(shift: shift, workplace: workplace)
+        guard let workplace,
+              !homeStation.isEmpty,
+              !workplace.workStation.trimmingCharacters(in: .whitespaces).isEmpty
+        else { return nil }
+        // Real-time Google Maps plan when cached (API key set);
+        // otherwise travel-minutes fallback (needs travelMinutes > 0).
+        let plan = TransitService.cachedPlan(shiftID: shift.id,
+                                             shiftStart: shift.start)
+        guard let leaveByDate = plan?.leaveBy
+                ?? leaveBy(shift: shift, workplace: workplace)
         else { return nil }
         let fire = leaveByDate.addingTimeInterval(-Double(leaveHomeLeadMinutes) * 60)
         guard fire > now else { return nil }
@@ -291,12 +298,19 @@ enum ReminderManager {
         if let url = mapsURL(homeStation: homeStation, workStation: workStation) {
             userInfo[mapsURLUserInfoKey] = url.absoluteString
         }
+        let body: String
+        if let plan {
+            body = "\(plan.summary) for \(workplace.name) "
+                + "(shift \(hhmm(shift.start)))"
+        } else {
+            body = "Leave by \(hhmm(leaveByDate)) — train from \(homeStation) "
+                + "to \(workStation) for \(workplace.name) "
+                + "(shift \(hhmm(shift.start)))"
+        }
         return candidate(
             id: "\(idPrefix)leave-\(shift.id.uuidString)",
             title: "Leave home soon",
-            body: "Leave by \(hhmm(leaveByDate)) — train from \(homeStation) "
-                + "to \(workStation) for \(workplace.name) "
-                + "(shift \(hhmm(shift.start)))",
+            body: body,
             fire: fire, cal: Calendar.current, userInfo: userInfo)
     }
 
