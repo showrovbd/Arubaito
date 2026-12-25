@@ -36,7 +36,7 @@ struct WorkplacesView: View {
                         }
                         .padding(16)
                     }
-                    .background(Color(.systemGroupedBackground))
+                    .background(DS.pageBackground)
                 }
             }
             .navigationTitle(L.t("Workplaces", "কাজের জায়গা"))
@@ -65,7 +65,7 @@ struct WorkplacesView: View {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(place.color.gradient)
+                        .fill(place.color.opacity(0.85))
                         .frame(width: 52, height: 52)
                     Image(systemName: "briefcase.fill")
                         .foregroundStyle(.white)
