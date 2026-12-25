@@ -263,39 +263,42 @@ struct AnalyticsView: View {
                 }
             }
             ForEach(walls, id: \.amount) { wall in
-                let ratio = earned / wall.amount
-                let remaining = wall.amount - earned
-                Card {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(wall.note)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("\(Int((ratio * 100).rounded()))%")
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(ratio >= 1 ? DS.danger : ratio >= 0.85 ? DS.warning : theme.color)
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color(.tertiarySystemFill))
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(ratio >= 1 ? DS.danger
-                                          : ratio >= 0.85 ? DS.warning
-                                          : theme.color)
-                                    .frame(width: geo.size.width * min(ratio, 1))
-                            }
-                        }
-                        .frame(height: 12)
-                        Text(remaining >= 0
-                             ? "\(MoneyFormatter.string(remaining, symbol: currencySymbol)) of headroom left this year"
-                             : "\(MoneyFormatter.string(-remaining, symbol: currencySymbol)) over this wall")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                wallRow(amount: wall.amount, note: wall.note, earned: earned)
             }
         }
+    }
+
+    private func wallRow(amount: Double, note: String, earned: Double) -> some View {
+        let ratio = earned / amount
+        let remaining = amount - earned
+        let tint: Color = ratio >= 1 ? DS.danger : (ratio >= 0.85 ? DS.warning : theme.color)
+        return Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(note)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("\(Int((ratio * 100).rounded()))%")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(tint)
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color(.tertiarySystemFill))
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(tint)
+                                .frame(width: geo.size.width * min(ratio, 1))
+                        }
+                    }
+                    .frame(height: 12)
+                    Text(remaining >= 0
+                         ? "\(MoneyFormatter.string(remaining, symbol: currencySymbol)) of headroom left this year"
+                         : "\(MoneyFormatter.string(-remaining, symbol: currencySymbol)) over this wall")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
     }
 
     // MARK: Income

@@ -31,170 +31,16 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(L.t("Work", "কাজ")) {
-                    NavigationLink {
-                        WorkplacesView()
-                    } label: {
-                        Label(L.t("Workplaces", "কাজের জায়গা"), systemImage: "building.2")
-                    }
-                    Button {
-                        showingFavorites = true
-                    } label: {
-                        Label(L.t("Favorite shifts", "পছন্দের শিফট"), systemImage: "star")
-                    }
-                    Button {
-                        showingRecurring = true
-                    } label: {
-                        Label(L.t("Recurring shifts", "নিয়মিত শিফট"), systemImage: "repeat")
-                    }
-                    NavigationLink {
-                        ShiftListView()
-                    } label: {
-                        Label(L.t("Shift list", "শিফটের তালিকা"), systemImage: "list.bullet.rectangle")
-                    }
-                    NavigationLink {
-                        HoursSummaryView()
-                    } label: {
-                        Label(L.t("Work hours", "কাজের ঘণ্টা"), systemImage: "clock.badge.checkmark")
-                    }
-                    Button {
-                        showingCalculator = true
-                    } label: {
-                        Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
-                    }
-                }
-
-                Section(L.t("Language", "ভাষা")) {
-                    Picker(L.t("Language", "ভাষা"), selection: $language) {
-                        Text("English").tag("en")
-                        Text("বাংলা").tag("bn")
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: language) { _, _ in Haptics.selection() }
-                }
-
-                Section(L.t("Theme", "থিম")) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
-                        ForEach(AppTheme.allCases) { theme in
-                            Button {
-                                themeRaw = theme.rawValue
-                                Haptics.selection()
-                            } label: {
-                                ZStack {
-                                    Circle().fill(theme.color)
-                                        .frame(width: 40, height: 40)
-                                    if themeRaw == theme.rawValue {
-                                        Image(systemName: "checkmark")
-                                            .font(.headline.weight(.bold))
-                                            .foregroundStyle(.white)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(theme.title)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section(L.t("Calendar", "ক্যালেন্ডার")) {
-                    Picker(L.t("Week starts on", "সপ্তাহ শুরু"), selection: $weekStartDay) {
-                        Text(L.t("Sunday", "রবিবার")).tag(1)
-                        Text(L.t("Monday", "সোমবার")).tag(2)
-                    }
-                    Picker(L.t("Shift display", "শিফট দেখানোর ধরন"), selection: $displayModeRaw) {
-                        ForEach(CalendarDisplayMode.allCases) { mode in
-                            Text(mode.title).tag(mode.rawValue)
-                        }
-                    }
-                    Toggle(L.t("Show worked / scheduled split", "করা/ঠিক করা কাজ আলাদা দেখাও"), isOn: $showWorkedSplit)
-                    Picker(L.t("Currency symbol", "টাকার চিহ্ন"), selection: $currencySymbol) {
-                        Text("¥ Yen").tag("¥")
-                        Text("$ Dollar").tag("$")
-                        Text("€ Euro").tag("€")
-                        Text("৳ Taka").tag("৳")
-                    }
-                    LabeledContent(L.t("Text size", "লেখার সাইজ"), value: "Follows iOS Dynamic Type")
-                }
-
-                Section(L.t("Goal", "লক্ষ্য")) {
-                    HStack {
-                        Text(L.t("Monthly income goal", "মাসের আয়ের লক্ষ্য"))
-                        Spacer()
-                        Text(currencySymbol).foregroundStyle(.secondary)
-                        TextField("100000", text: $goalText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 100)
-                            .onSubmit { saveGoal() }
-                    }
-                    if monthlyGoal > 0 {
-                        Text("Current goal: \(MoneyFormatter.string(monthlyGoal, symbol: currencySymbol)) / month")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                Section(L.t("Input & shifts", "লেখা ও শিফট")) {
-                    Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput)
-                    Toggle(L.t("Spot baito (shifts without a workplace)", "স্পট বাইতো (কাজের জায়গা ছাড়া শিফট)"), isOn: $spotBaitoEnabled)
-                }
-
-                Section(L.t("Notifications", "নোটিফিকেশন")) {
-                    Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders)
-                    Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices)
-                }
-                .onChange(of: shiftReminders) { _, _ in rescheduleNotifications() }
-                .onChange(of: paydayNotices) { _, _ in rescheduleNotifications() }
-
-                Section {
-                    Toggle(L.t("Student hours guard", "ছাত্রদের ঘণ্টার সীমা"), isOn: $studentGuardEnabled)
-                    if studentGuardEnabled {
-                        Stepper("Weekly limit: \(Int(weeklyLimitHours))h",
-                                value: $weeklyLimitHours, in: 1...60, step: 1)
-                        Toggle(L.t("Break mode (40h limit)", "ব্রেক মোড (৪০ ঘণ্টা সীমা)"), isOn: $breakModeEnabled)
-                    }
-                } header: {
-                    Text(L.t("Visa hours", "ভিসার ঘণ্টা"))
-                } footer: {
-                    Text("International students in Japan may generally work up to 28 hours per week while school is in session, and up to 40 hours per week during long school breaks. This is a reminder only — always check your own visa conditions.")
-                }
-
-                Section(L.t("Tools", "টুলস")) {
-                    NavigationLink {
-                        ShiftListView()
-                    } label: {
-                        Label(L.t("Shift list", "শিফটের তালিকা"), systemImage: "list.bullet.rectangle")
-                    }
-                    NavigationLink {
-                        HoursSummaryView()
-                    } label: {
-                        Label(L.t("Work-hours summary", "কাজের ঘণ্টার হিসাব"), systemImage: "clock.badge.checkmark")
-                    }
-                    Button {
-                        showingCalculator = true
-                    } label: {
-                        Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
-                    }
-                    ShareLink(
-                        item: CSVExporter.makeCSV(shifts: shifts, bonuses: bonuses),
-                        preview: SharePreview("Arubaito shifts CSV")
-                    ) {
-                        Label(L.t("Export shifts as CSV", "CSV হিসেবে শিফট পাঠাও"), systemImage: "square.and.arrow.up")
-                    }
-                }
-
-                Section(L.t("About", "সম্পর্কে")) {
-                    LabeledContent(L.t("App", "অ্যাপ"), value: "Arubaito")
-                    LabeledContent(L.t("Version", "ভার্সন"), value: "1.1")
-                    Text("Track shifts, calculate pay with Japan's night/overtime/holiday premiums, watch the income walls, and stay inside your student work-hour limit. No ads, no premium locks.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        showingOnboarding = true
-                    } label: {
-                        Label(L.t("Run setup again", "আবার সেটআপ করো"), systemImage: "sparkles")
-                    }
-                }
+                workSection
+                languageSection
+                themeSection
+                calendarSection
+                goalSection
+                inputSection
+                notificationsSection
+                visaSection
+                toolsSection
+                aboutSection
             }
             .navigationTitle(L.t("Menu", "মেনু"))
             .sheet(isPresented: $showingCalculator) {
@@ -219,6 +65,201 @@ struct SettingsView: View {
     private func saveGoal() {
         if let value = Double(goalText), value >= 0 {
             monthlyGoal = value
+        }
+    }
+
+    @ViewBuilder
+    private var workSection: some View {
+        Section(L.t("Work", "কাজ")) {
+            NavigationLink {
+                WorkplacesView()
+            } label: {
+                Label(L.t("Workplaces", "কাজের জায়গা"), systemImage: "building.2")
+            }
+            Button {
+                showingFavorites = true
+            } label: {
+                Label(L.t("Favorite shifts", "পছন্দের শিফট"), systemImage: "star")
+            }
+            Button {
+                showingRecurring = true
+            } label: {
+                Label(L.t("Recurring shifts", "নিয়মিত শিফট"), systemImage: "repeat")
+            }
+            NavigationLink {
+                ShiftListView()
+            } label: {
+                Label(L.t("Shift list", "শিফটের তালিকা"), systemImage: "list.bullet.rectangle")
+            }
+            NavigationLink {
+                HoursSummaryView()
+            } label: {
+                Label(L.t("Work hours", "কাজের ঘণ্টা"), systemImage: "clock.badge.checkmark")
+            }
+            Button {
+                showingCalculator = true
+            } label: {
+                Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var languageSection: some View {
+        Section(L.t("Language", "ভাষা")) {
+            Picker(L.t("Language", "ভাষা"), selection: $language) {
+                Text("English").tag("en")
+                Text("বাংলা").tag("bn")
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: language) { _, _ in Haptics.selection() }
+        }
+    }
+
+    @ViewBuilder
+    private var themeSection: some View {
+        Section(L.t("Theme", "থিম")) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
+                ForEach(AppTheme.allCases) { theme in
+                    Button {
+                        themeRaw = theme.rawValue
+                        Haptics.selection()
+                    } label: {
+                        ZStack {
+                            Circle().fill(theme.color)
+                                .frame(width: 40, height: 40)
+                            if themeRaw == theme.rawValue {
+                                Image(systemName: "checkmark")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(theme.title)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var calendarSection: some View {
+        Section(L.t("Calendar", "ক্যালেন্ডার")) {
+            Picker(L.t("Week starts on", "সপ্তাহ শুরু"), selection: $weekStartDay) {
+                Text(L.t("Sunday", "রবিবার")).tag(1)
+                Text(L.t("Monday", "সোমবার")).tag(2)
+            }
+            Picker(L.t("Shift display", "শিফট দেখানোর ধরন"), selection: $displayModeRaw) {
+                ForEach(CalendarDisplayMode.allCases) { mode in
+                    Text(mode.title).tag(mode.rawValue)
+                }
+            }
+            Toggle(L.t("Show worked / scheduled split", "করা/ঠিক করা কাজ আলাদা দেখাও"), isOn: $showWorkedSplit)
+            Picker(L.t("Currency symbol", "টাকার চিহ্ন"), selection: $currencySymbol) {
+                Text("¥ Yen").tag("¥")
+                Text("$ Dollar").tag("$")
+                Text("€ Euro").tag("€")
+                Text("৳ Taka").tag("৳")
+            }
+            LabeledContent(L.t("Text size", "লেখার সাইজ"), value: "Follows iOS Dynamic Type")
+        }
+    }
+
+    @ViewBuilder
+    private var goalSection: some View {
+        Section(L.t("Goal", "লক্ষ্য")) {
+            HStack {
+                Text(L.t("Monthly income goal", "মাসের আয়ের লক্ষ্য"))
+                Spacer()
+                Text(currencySymbol).foregroundStyle(.secondary)
+                TextField("100000", text: $goalText)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 100)
+                    .onSubmit { saveGoal() }
+            }
+            if monthlyGoal > 0 {
+                Text("Current goal: \(MoneyFormatter.string(monthlyGoal, symbol: currencySymbol)) / month")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inputSection: some View {
+        Section(L.t("Input & shifts", "লেখা ও শিফট")) {
+            Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput)
+            Toggle(L.t("Spot baito (shifts without a workplace)", "স্পট বাইতো (কাজের জায়গা ছাড়া শিফট)"), isOn: $spotBaitoEnabled)
+        }
+    }
+
+    @ViewBuilder
+    private var notificationsSection: some View {
+        Section(L.t("Notifications", "নোটিফিকেশন")) {
+            Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders)
+            Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices)
+        }
+        .onChange(of: shiftReminders) { _, _ in rescheduleNotifications() }
+        .onChange(of: paydayNotices) { _, _ in rescheduleNotifications() }
+    }
+
+    @ViewBuilder
+    private var visaSection: some View {
+        Section {
+            Toggle(L.t("Student hours guard", "ছাত্রদের ঘণ্টার সীমা"), isOn: $studentGuardEnabled)
+            if studentGuardEnabled {
+                Stepper("Weekly limit: \(Int(weeklyLimitHours))h",
+                        value: $weeklyLimitHours, in: 1...60, step: 1)
+                Toggle(L.t("Break mode (40h limit)", "ব্রেক মোড (৪০ ঘণ্টা সীমা)"), isOn: $breakModeEnabled)
+            }
+        } header: {
+            Text(L.t("Visa hours", "ভিসার ঘণ্টা"))
+        } footer: {
+            Text("International students in Japan may generally work up to 28 hours per week while school is in session, and up to 40 hours per week during long school breaks. This is a reminder only — always check your own visa conditions.")
+        }
+    }
+
+    @ViewBuilder
+    private var toolsSection: some View {
+        Section(L.t("Tools", "টুলস")) {
+            NavigationLink {
+                ShiftListView()
+            } label: {
+                Label(L.t("Shift list", "শিফটের তালিকা"), systemImage: "list.bullet.rectangle")
+            }
+            NavigationLink {
+                HoursSummaryView()
+            } label: {
+                Label(L.t("Work-hours summary", "কাজের ঘণ্টার হিসাব"), systemImage: "clock.badge.checkmark")
+            }
+            Button {
+                showingCalculator = true
+            } label: {
+                Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
+            }
+            ShareLink(
+                item: CSVExporter.makeCSV(shifts: shifts, bonuses: bonuses),
+                preview: SharePreview("Arubaito shifts CSV")
+            ) {
+                Label(L.t("Export shifts as CSV", "CSV হিসেবে শিফট পাঠাও"), systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var aboutSection: some View {
+        Section(L.t("About", "সম্পর্কে")) {
+            LabeledContent(L.t("App", "অ্যাপ"), value: "Arubaito")
+            LabeledContent(L.t("Version", "ভার্সন"), value: "1.1")
+            Text("Track shifts, calculate pay with Japan's night/overtime/holiday premiums, watch the income walls, and stay inside your student work-hour limit. No ads, no premium locks.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                showingOnboarding = true
+            } label: {
+                Label(L.t("Run setup again", "আবার সেটআপ করো"), systemImage: "sparkles")
+            }
         }
     }
 

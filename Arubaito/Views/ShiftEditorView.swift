@@ -113,120 +113,13 @@ struct ShiftEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(L.t("Workplace", "কাজের জায়গা")) {
-                    if workplaces.isEmpty && !spotBaitoEnabled {
-                        Button {
-                            showingNewWorkplace = true
-                        } label: {
-                            Label(L.t("Create your first workplace", "প্রথম কাজের জায়গা বানাও"), systemImage: "building.2")
-                        }
-                    } else {
-                        Picker(L.t("Workplace", "কাজের জায়গা"), selection: $workplace) {
-                            Text(spotBaitoEnabled ? "None (spot baito)" : L.t("None", "নেই")).tag(Workplace?.none)
-                            ForEach(workplaces) { place in
-                                HStack {
-                                    Circle().fill(place.color).frame(width: 10, height: 10)
-                                    Text(place.name)
-                                }
-                                .tag(Workplace?.some(place))
-                            }
-                        }
-                        Button {
-                            showingNewWorkplace = true
-                        } label: {
-                            Label(L.t("New workplace", "নতুন কাজের জায়গা"), systemImage: "plus")
-                        }
-                    }
-                    if workplace == nil && spotBaitoEnabled {
-                        TextField(L.t("Spot job name", "স্পট কাজের নাম"), text: $spotName)
-                        amountRow(title: L.t("Spot amount", "স্পট টাকা"), text: $spotAmountText)
-                    }
-                    Picker(L.t("Label", "লেবেল"), selection: $label) {
-                        ForEach(ShiftLabel.allCases) { item in
-                            HStack {
-                                Circle().fill(item.color).frame(width: 10, height: 10)
-                                Text(item.title)
-                            }
-                            .tag(item)
-                        }
-                    }
-                }
-
-                Section(L.t("Schedule", "সময়সূচি")) {
-                    DatePicker(L.t("Date", "তারিখ"), selection: $day, displayedComponents: .date)
-                    if tenkeyTimeInput {
-                        tenkeyRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
-                        tenkeyRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
-                    } else {
-                        TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
-                        TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
-                    }
-                    if isOvernight {
-                        Label(L.t("Overnight — ends the next day", "রাতের শিফট — পরের দিন শেষ"), systemImage: "moon.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
-                    Toggle("Paid leave (有給)", isOn: $isPaidLeave)
-                }
-
-                Section(L.t("Pay adjustments", "বেতনের বাড়তি/কমতি")) {
-                    amountRow(title: L.t("Allowance / deduction (±)", "ভাতা / কাটা (±)"), text: $adjustmentText, signed: true)
-                    Toggle(L.t("Manual pay override", "নিজে বেতন বসাও"), isOn: $manualPayEnabled)
-                    if manualPayEnabled {
-                        amountRow(title: L.t("Manual pay", "নিজে বসানো বেতন"), text: $manualPayText)
-                    }
-                }
-
-                Section(L.t("Memo", "মেমো")) {
-                    TextField(L.t("Optional note", "চাইলে নোট লেখো"), text: $memo)
-                }
-
-                Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L.t("Paid time", "বেতনের সময়")).font(.caption).foregroundStyle(.secondary)
-                            Text(MoneyFormatter.hours(paidHours)).font(.headline)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
-                            Text(MoneyFormatter.string(previewPay, symbol: currencySymbol))
-                                .font(DSFont.heading).monospacedDigit()
-                                .foregroundStyle(Color.accentColor)
-                        }
-                    }
-                    if let workplace, workplace.payType == .monthly, !manualPayEnabled {
-                        Label("Monthly salary is counted once per month in Salary totals.",
-                              systemImage: "info.circle")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if let workplace, workplace.nightPremiumEnabled, !isPaidLeave,
-                              WageCalculator.nightMinutes(start: startDate, end: endDate) > 0 {
-                        Label("Includes night premium (22:00–05:00)",
-                              systemImage: "moon.stars")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                Section {
-                    Button {
-                        saveFavorite()
-                    } label: {
-                        Label(savedFavorite ? L.t("Saved to favorites", "পছন্দে সেভ হয়েছে") : L.t("Save as favorite shift", "পছন্দের শিফট হিসেবে সেভ করো"),
-                              systemImage: savedFavorite ? "star.fill" : "star")
-                    }
-                    .disabled(savedFavorite)
-                }
-
-                if existing != nil {
-                    Section {
-                        Button(role: .destructive) {
-                            showingDeleteConfirm = true
-                        } label: {
-                            Label(L.t("Delete shift", "শিফট মুছো"), systemImage: "trash")
-                        }
-                    }
-                }
+                workplaceSection
+                scheduleSection
+                payAdjustmentsSection
+                memoSection
+                previewSection
+                favoriteSection
+                deleteSection
             }
             .navigationTitle(existing == nil ? "Add Shift" : L.t("Edit Shift", "শিফট বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
@@ -268,6 +161,142 @@ struct ShiftEditorView: View {
                 .keyboardType(signed ? .numbersAndPunctuation : .numberPad)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 100)
+        }
+    }
+
+    @ViewBuilder
+    private var workplaceSection: some View {
+        Section(L.t("Workplace", "কাজের জায়গা")) {
+            if workplaces.isEmpty && !spotBaitoEnabled {
+                Button {
+                    showingNewWorkplace = true
+                } label: {
+                    Label(L.t("Create your first workplace", "প্রথম কাজের জায়গা বানাও"), systemImage: "building.2")
+                }
+            } else {
+                Picker(L.t("Workplace", "কাজের জায়গা"), selection: $workplace) {
+                    Text(spotBaitoEnabled ? "None (spot baito)" : L.t("None", "নেই")).tag(Workplace?.none)
+                    ForEach(workplaces) { place in
+                        HStack {
+                            Circle().fill(place.color).frame(width: 10, height: 10)
+                            Text(place.name)
+                        }
+                        .tag(Workplace?.some(place))
+                    }
+                }
+                Button {
+                    showingNewWorkplace = true
+                } label: {
+                    Label(L.t("New workplace", "নতুন কাজের জায়গা"), systemImage: "plus")
+                }
+            }
+            if workplace == nil && spotBaitoEnabled {
+                TextField(L.t("Spot job name", "স্পট কাজের নাম"), text: $spotName)
+                amountRow(title: L.t("Spot amount", "স্পট টাকা"), text: $spotAmountText)
+            }
+            Picker(L.t("Label", "লেবেল"), selection: $label) {
+                ForEach(ShiftLabel.allCases) { item in
+                    HStack {
+                        Circle().fill(item.color).frame(width: 10, height: 10)
+                        Text(item.title)
+                    }
+                    .tag(item)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var scheduleSection: some View {
+        Section(L.t("Schedule", "সময়সূচি")) {
+            DatePicker(L.t("Date", "তারিখ"), selection: $day, displayedComponents: .date)
+            if tenkeyTimeInput {
+                tenkeyRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                tenkeyRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+            } else {
+                TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+            }
+            if isOvernight {
+                Label(L.t("Overnight — ends the next day", "রাতের শিফট — পরের দিন শেষ"), systemImage: "moon.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
+            Toggle("Paid leave (有給)", isOn: $isPaidLeave)
+        }
+    }
+
+    @ViewBuilder
+    private var payAdjustmentsSection: some View {
+        Section(L.t("Pay adjustments", "বেতনের বাড়তি/কমতি")) {
+            amountRow(title: L.t("Allowance / deduction (±)", "ভাতা / কাটা (±)"), text: $adjustmentText, signed: true)
+            Toggle(L.t("Manual pay override", "নিজে বেতন বসাও"), isOn: $manualPayEnabled)
+            if manualPayEnabled {
+                amountRow(title: L.t("Manual pay", "নিজে বসানো বেতন"), text: $manualPayText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var memoSection: some View {
+        Section(L.t("Memo", "মেমো")) {
+            TextField(L.t("Optional note", "চাইলে নোট লেখো"), text: $memo)
+        }
+    }
+
+    @ViewBuilder
+    private var previewSection: some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.t("Paid time", "বেতনের সময়")).font(.caption).foregroundStyle(.secondary)
+                    Text(MoneyFormatter.hours(paidHours)).font(.headline)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
+                    Text(MoneyFormatter.string(previewPay, symbol: currencySymbol))
+                        .font(DSFont.heading).monospacedDigit()
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            if let workplace, workplace.payType == .monthly, !manualPayEnabled {
+                Label("Monthly salary is counted once per month in Salary totals.",
+                      systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let workplace, workplace.nightPremiumEnabled, !isPaidLeave,
+                      WageCalculator.nightMinutes(start: startDate, end: endDate) > 0 {
+                Label("Includes night premium (22:00–05:00)",
+                      systemImage: "moon.stars")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var favoriteSection: some View {
+        Section {
+            Button {
+                saveFavorite()
+            } label: {
+                Label(savedFavorite ? L.t("Saved to favorites", "পছন্দে সেভ হয়েছে") : L.t("Save as favorite shift", "পছন্দের শিফট হিসেবে সেভ করো"),
+                      systemImage: savedFavorite ? "star.fill" : "star")
+            }
+            .disabled(savedFavorite)
+        }
+    }
+
+    @ViewBuilder
+    private var deleteSection: some View {
+        if existing != nil {
+            Section {
+                Button(role: .destructive) {
+                    showingDeleteConfirm = true
+                } label: {
+                    Label(L.t("Delete shift", "শিফট মুছো"), systemImage: "trash")
+                }
+            }
         }
     }
 

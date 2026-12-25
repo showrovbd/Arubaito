@@ -40,52 +40,10 @@ struct RecurringShiftView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(L.t("Workplace", "কাজের জায়গা")) {
-                    Picker(L.t("Workplace", "কাজের জায়গা"), selection: $workplace) {
-                        Text(L.t("None", "নেই")).tag(Workplace?.none)
-                        ForEach(workplaces) { place in
-                            Text(place.name).tag(Workplace?.some(place))
-                        }
-                    }
-                    Picker(L.t("Label", "লেবেল"), selection: $label) {
-                        ForEach(ShiftLabel.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
-                    }
-                }
-                Section(L.t("Repeat on", "যে দিনগুলোতে হবে")) {
-                    HStack(spacing: 6) {
-                        ForEach(1...7, id: \.self) { day in
-                            Button {
-                                if weekdays.contains(day) { weekdays.remove(day) }
-                                else { weekdays.insert(day) }
-                            } label: {
-                                Text(weekdayNames[day - 1])
-                                    .font(.caption.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Capsule().fill(
-                                        weekdays.contains(day)
-                                            ? Color.accentColor
-                                            : Color(.tertiarySystemFill)))
-                                    .foregroundStyle(weekdays.contains(day) ? .white : .primary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    DatePicker(L.t("From", "থেকে"), selection: $startDate, displayedComponents: .date)
-                    DatePicker(L.t("Until", "পর্যন্ত"), selection: $endDate, displayedComponents: .date)
-                }
-                Section(L.t("Time", "সময়")) {
-                    TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
-                    TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
-                    Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
-                }
-                Section {
-                    Text("Will create \(generatedDays.count) shifts.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                workplaceSection
+                repeatSection
+                timeSection
+                summarySection
             }
             .navigationTitle(L.t("Recurring Shift", "নিয়মিত শিফট"))
             .navigationBarTitleDisplayMode(.inline)
@@ -114,6 +72,68 @@ struct RecurringShiftView: View {
             modelContext.insert(shift)
         }
         dismiss()
+    }
+
+    @ViewBuilder
+    private var workplaceSection: some View {
+        Section(L.t("Workplace", "কাজের জায়গা")) {
+            Picker(L.t("Workplace", "কাজের জায়গা"), selection: $workplace) {
+                Text(L.t("None", "নেই")).tag(Workplace?.none)
+                ForEach(workplaces) { place in
+                    Text(place.name).tag(Workplace?.some(place))
+                }
+            }
+            Picker(L.t("Label", "লেবেল"), selection: $label) {
+                ForEach(ShiftLabel.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var repeatSection: some View {
+        Section(L.t("Repeat on", "যে দিনগুলোতে হবে")) {
+            HStack(spacing: 6) {
+                ForEach(1...7, id: \.self) { day in
+                    Button {
+                        if weekdays.contains(day) { weekdays.remove(day) }
+                        else { weekdays.insert(day) }
+                    } label: {
+                        Text(weekdayNames[day - 1])
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(
+                                weekdays.contains(day)
+                                    ? Color.accentColor
+                                    : Color(.tertiarySystemFill)))
+                            .foregroundStyle(weekdays.contains(day) ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            DatePicker(L.t("From", "থেকে"), selection: $startDate, displayedComponents: .date)
+            DatePicker(L.t("Until", "পর্যন্ত"), selection: $endDate, displayedComponents: .date)
+        }
+    }
+
+    @ViewBuilder
+    private var timeSection: some View {
+        Section(L.t("Time", "সময়")) {
+            TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+            TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+            Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
+        }
+    }
+
+    @ViewBuilder
+    private var summarySection: some View {
+        Section {
+            Text("Will create \(generatedDays.count) shifts.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -286,62 +306,8 @@ struct QuickAddView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Favorites — tap to add to \(day.dayText)") {
-                    if favorites.isEmpty {
-                        Text("No favorites yet. Save one from a recent shift below, or from the shift editor.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(favorites) { favorite in
-                        Button {
-                            modelContext.insert(favorite.makeShift(on: day))
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "star.fill").foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(favorite.name).font(.subheadline.weight(.semibold))
-                                    Text("\(favorite.workplace?.name ?? "No workplace") · \(favorite.timeText)")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions {
-                            Button(role: .destructive) {
-                                modelContext.delete(favorite)
-                            } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
-                        }
-                    }
-                }
-                Section("Recent shifts — tap to copy to \(day.dayText)") {
-                    ForEach(recentPatterns) { shift in
-                        HStack(spacing: 10) {
-                            Button {
-                                copy(shift)
-                                dismiss()
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(shift.displayName).font(.subheadline.weight(.semibold))
-                                    Text("\(shift.start.timeText) – \(shift.end.timeText) · break \(shift.breakMinutes)m")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                            Button {
-                                savingFavoriteFrom = shift
-                            } label: {
-                                Image(systemName: "star")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(L.t("Save as favorite", "পছন্দে সেভ করো"))
-                        }
-                    }
-                }
+                favoritesSection
+                recentSection
             }
             .navigationTitle(L.t("Quick Add", "ঝটপট যোগ"))
             .navigationBarTitleDisplayMode(.inline)
@@ -379,6 +345,70 @@ struct QuickAddView: View {
         copy.labelRaw = shift.labelRaw
         copy.adjustmentAmount = shift.adjustmentAmount
         modelContext.insert(copy)
+    }
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        Section("Favorites — tap to add to \(day.dayText)") {
+            if favorites.isEmpty {
+                Text("No favorites yet. Save one from a recent shift below, or from the shift editor.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(favorites) { favorite in
+                Button {
+                    modelContext.insert(favorite.makeShift(on: day))
+                    dismiss()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "star.fill").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(favorite.name).font(.subheadline.weight(.semibold))
+                            Text("\(favorite.workplace?.name ?? "No workplace") · \(favorite.timeText)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                    }
+                }
+                .buttonStyle(.plain)
+                .swipeActions {
+                    Button(role: .destructive) {
+                        modelContext.delete(favorite)
+                    } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recentSection: some View {
+        Section("Recent shifts — tap to copy to \(day.dayText)") {
+            ForEach(recentPatterns) { shift in
+                HStack(spacing: 10) {
+                    Button {
+                        copy(shift)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(shift.displayName).font(.subheadline.weight(.semibold))
+                            Text("\(shift.start.timeText) – \(shift.end.timeText) · break \(shift.breakMinutes)m")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button {
+                        savingFavoriteFrom = shift
+                    } label: {
+                        Image(systemName: "star")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.t("Save as favorite", "পছন্দে সেভ করো"))
+                }
+            }
+        }
     }
 
     private func saveFavorite(from shift: Shift) {

@@ -159,123 +159,14 @@ struct WorkplaceEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(L.t("Workplace", "কাজের জায়গা")) {
-                    TextField("Name (e.g. FamilyMart)", text: $name)
-                    Picker(L.t("Pay type", "বেতনের ধরন"), selection: $payType) {
-                        ForEach(PayType.allCases) { type in
-                            Text(type.title).tag(type)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    amountRow(title: payType == .hourly ? L.t("Hourly wage", "ঘণ্টার বেতন")
-                              : payType == .daily ? L.t("Daily wage", "দিনের বেতন") : L.t("Monthly salary", "মাসের বেতন"),
-                              text: $amountText)
-                }
-
-                Section {
-                    dayPicker(title: "Closing day (締め日)", value: $closingDay)
-                    Picker(L.t("Pay month", "বেতনের মাস"), selection: $payMonthOffset) {
-                        Text(L.t("Same month", "একই মাসে")).tag(0)
-                        Text(L.t("Next month", "পরের মাসে")).tag(1)
-                        Text(L.t("Month after next", "তার পরের মাসে")).tag(2)
-                    }
-                    dayPicker(title: L.t("Payday", "বেতনের দিন"), value: $payday)
-                    Picker(L.t("If payday is a holiday", "বেতনের দিন ছুটি হলে"), selection: $holidayAdjustment) {
-                        ForEach(HolidayAdjustment.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    if let existing {
-                        let info = PaydayCalculator.nextPayday(for: existing)
-                        Label(PaydayCalculator.describe(info, symbol: currencySymbol),
-                              systemImage: "banknote")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text(L.t("Pay schedule", "বেতনের তারিখ"))
-                } footer: {
-                    Text("Example: closing month-end, pay next month-end = December work is paid at the end of January.")
-                }
-
-                Section(L.t("Transport allowance", "যাতায়াত ভাতা")) {
-                    amountRow(title: L.t("Per shift", "প্রতি শিফটে"), text: $transportShiftText)
-                    amountRow(title: L.t("Per month", "প্রতি মাসে"), text: $transportMonthText)
-                }
-
-                Section(L.t("Premiums", "বাড়তি হার")) {
-                    Toggle("Night +\(nightRateText)% (22:00–05:00)", isOn: $nightPremium)
-                    if nightPremium {
-                        percentRow(title: "Night rate", text: $nightRateText)
-                    }
-                    Toggle("Overtime +\(overtimeRateText)% (over 8h/day)", isOn: $overtimeEnabled)
-                    if overtimeEnabled {
-                        percentRow(title: "Overtime rate", text: $overtimeRateText)
-                    }
-                    Toggle("Holiday +\(holidayRateText)%", isOn: $holidayPremiumEnabled)
-                    if holidayPremiumEnabled {
-                        percentRow(title: "Holiday rate", text: $holidayRateText)
-                    }
-                }
-
-                Section(L.t("Calculation", "হিসাবের নিয়ম")) {
-                    Picker(L.t("Calculation unit", "হিসাবের একক"), selection: $calcUnit) {
-                        Text("1 min").tag(1)
-                        Text("5 min").tag(5)
-                        Text("10 min").tag(10)
-                        Text("15 min").tag(15)
-                    }
-                    Picker(L.t("Sub-yen rounding", "ইয়েনের ভগ্নাংশ"), selection: $rounding) {
-                        ForEach(SubYenRounding.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                }
-
-                if let existing {
-                    raiseHistorySection(existing)
-                    deductionsSection(existing)
-                }
-
-                Section(L.t("Colour", "রঙ")) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
-                        ForEach(Workplace.palette, id: \.self) { hex in
-                            Button {
-                                colorHex = hex
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color(hex: hex))
-                                        .frame(width: 40, height: 40)
-                                    if colorHex == hex {
-                                        Image(systemName: "checkmark")
-                                            .font(.headline.weight(.bold))
-                                            .foregroundStyle(.white)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Colour \(hex)")
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    ColorPicker(L.t("Custom colour", "নিজের রঙ"), selection: Binding(
-                        get: { Color(hex: colorHex) },
-                        set: { colorHex = $0.hexString }
-                    ))
-                }
-
-                if existing != nil {
-                    Section {
-                        Button(role: .destructive) {
-                            showingDeleteConfirm = true
-                        } label: {
-                            Label(L.t("Delete workplace", "কাজের জায়গা মুছো"), systemImage: "trash")
-                        }
-                    } footer: {
-                        Text("Shifts keep their times but lose this workplace and its pay.")
-                    }
-                }
+                basicSection
+                payScheduleSection
+                transportSection
+                premiumsSection
+                calculationSection
+                historySections
+                colourSection
+                deleteSection
             }
             .navigationTitle(existing == nil ? L.t("New Workplace", "নতুন কাজের জায়গা") : L.t("Edit Workplace", "কাজের জায়গা বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
@@ -336,6 +227,148 @@ struct WorkplaceEditorView: View {
             Text(L.t("Raise history", "বেতন বাড়ার হিসাব"))
         } footer: {
             Text("Each shift uses the wage in effect on its date.")
+        }
+    }
+
+    @ViewBuilder
+    private var basicSection: some View {
+        Section(L.t("Workplace", "কাজের জায়গা")) {
+            TextField("Name (e.g. FamilyMart)", text: $name)
+            Picker(L.t("Pay type", "বেতনের ধরন"), selection: $payType) {
+                ForEach(PayType.allCases) { type in
+                    Text(type.title).tag(type)
+                }
+            }
+            .pickerStyle(.segmented)
+            amountRow(title: payType == .hourly ? L.t("Hourly wage", "ঘণ্টার বেতন")
+                      : payType == .daily ? L.t("Daily wage", "দিনের বেতন") : L.t("Monthly salary", "মাসের বেতন"),
+                      text: $amountText)
+        }
+    }
+
+    @ViewBuilder
+    private var payScheduleSection: some View {
+        Section {
+            dayPicker(title: "Closing day (締め日)", value: $closingDay)
+            Picker(L.t("Pay month", "বেতনের মাস"), selection: $payMonthOffset) {
+                Text(L.t("Same month", "একই মাসে")).tag(0)
+                Text(L.t("Next month", "পরের মাসে")).tag(1)
+                Text(L.t("Month after next", "তার পরের মাসে")).tag(2)
+            }
+            dayPicker(title: L.t("Payday", "বেতনের দিন"), value: $payday)
+            Picker(L.t("If payday is a holiday", "বেতনের দিন ছুটি হলে"), selection: $holidayAdjustment) {
+                ForEach(HolidayAdjustment.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            if let existing {
+                let info = PaydayCalculator.nextPayday(for: existing)
+                Label(PaydayCalculator.describe(info, symbol: currencySymbol),
+                      systemImage: "banknote")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(L.t("Pay schedule", "বেতনের তারিখ"))
+        } footer: {
+            Text("Example: closing month-end, pay next month-end = December work is paid at the end of January.")
+        }
+    }
+
+    @ViewBuilder
+    private var transportSection: some View {
+        Section(L.t("Transport allowance", "যাতায়াত ভাতা")) {
+            amountRow(title: L.t("Per shift", "প্রতি শিফটে"), text: $transportShiftText)
+            amountRow(title: L.t("Per month", "প্রতি মাসে"), text: $transportMonthText)
+        }
+    }
+
+    @ViewBuilder
+    private var premiumsSection: some View {
+        Section(L.t("Premiums", "বাড়তি হার")) {
+            Toggle("Night +\(nightRateText)% (22:00–05:00)", isOn: $nightPremium)
+            if nightPremium {
+                percentRow(title: "Night rate", text: $nightRateText)
+            }
+            Toggle("Overtime +\(overtimeRateText)% (over 8h/day)", isOn: $overtimeEnabled)
+            if overtimeEnabled {
+                percentRow(title: "Overtime rate", text: $overtimeRateText)
+            }
+            Toggle("Holiday +\(holidayRateText)%", isOn: $holidayPremiumEnabled)
+            if holidayPremiumEnabled {
+                percentRow(title: "Holiday rate", text: $holidayRateText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var calculationSection: some View {
+        Section(L.t("Calculation", "হিসাবের নিয়ম")) {
+            Picker(L.t("Calculation unit", "হিসাবের একক"), selection: $calcUnit) {
+                Text("1 min").tag(1)
+                Text("5 min").tag(5)
+                Text("10 min").tag(10)
+                Text("15 min").tag(15)
+            }
+            Picker(L.t("Sub-yen rounding", "ইয়েনের ভগ্নাংশ"), selection: $rounding) {
+                ForEach(SubYenRounding.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var historySections: some View {
+        if let existing {
+            raiseHistorySection(existing)
+            deductionsSection(existing)
+        }
+    }
+
+    @ViewBuilder
+    private var colourSection: some View {
+        Section(L.t("Colour", "রঙ")) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
+                ForEach(Workplace.palette, id: \.self) { hex in
+                    Button {
+                        colorHex = hex
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 40, height: 40)
+                            if colorHex == hex {
+                                Image(systemName: "checkmark")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Colour \(hex)")
+                }
+            }
+            .padding(.vertical, 4)
+            ColorPicker(L.t("Custom colour", "নিজের রঙ"), selection: Binding(
+                get: { Color(hex: colorHex) },
+                set: { colorHex = $0.hexString }
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private var deleteSection: some View {
+        if existing != nil {
+            Section {
+                Button(role: .destructive) {
+                    showingDeleteConfirm = true
+                } label: {
+                    Label(L.t("Delete workplace", "কাজের জায়গা মুছো"), systemImage: "trash")
+                }
+            } footer: {
+                Text("Shifts keep their times but lose this workplace and its pay.")
+            }
         }
     }
 

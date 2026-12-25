@@ -26,59 +26,69 @@ struct ShiftListView: View {
 
     var body: some View {
         List {
-            if filtered.isEmpty {
-                ContentUnavailableView(
-                    L.t("No shifts", "শিফট নেই"),
-                    systemImage: "calendar.badge.clock",
-                    description: Text("Shifts you add will appear here."))
-            }
-            ForEach(grouped, id: \.month) { group in
-                Section {
-                    ForEach(group.shifts) { shift in
-                        Button { editingShift = shift } label: {
-                            HStack(spacing: 10) {
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(shift.displayColor)
-                                    .frame(width: 4)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(shift.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text("\(shift.start.dayText) · \(shift.start.timeText)–\(shift.end.timeText)")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(MoneyFormatter.string(shift.pay, symbol: currencySymbol))
-                                        .font(.subheadline.weight(.bold))
-                                        .foregroundStyle(.primary)
-                                    Text(MoneyFormatter.hours(shift.paidHours))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions {
-                            Button(role: .destructive) {
-                                modelContext.delete(shift)
-                            } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text(group.month.formatted(.dateTime.year().month(.wide)))
-                        Spacer()
-                        Text(MoneyFormatter.string(
-                            group.shifts.reduce(0) { $0 + $1.pay }, symbol: currencySymbol))
-                    }
-                }
-            }
+            emptyState
+            monthSections
         }
         .searchable(text: $search, prompt: "Search workplace or memo")
         .navigationTitle(L.t("Shift List", "শিফটের তালিকা"))
         .sheet(item: $editingShift) { shift in
             ShiftEditorView(shift: shift)
         }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+    if filtered.isEmpty {
+        ContentUnavailableView(
+            L.t("No shifts", "শিফট নেই"),
+            systemImage: "calendar.badge.clock",
+            description: Text("Shifts you add will appear here."))
+    }
+    }
+
+    @ViewBuilder
+    private var monthSections: some View {
+    ForEach(grouped, id: \.month) { group in
+        Section {
+            ForEach(group.shifts) { shift in
+                Button { editingShift = shift } label: {
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(shift.displayColor)
+                            .frame(width: 4)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(shift.displayName)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("\(shift.start.dayText) · \(shift.start.timeText)–\(shift.end.timeText)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(MoneyFormatter.string(shift.pay, symbol: currencySymbol))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Text(MoneyFormatter.hours(shift.paidHours))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .swipeActions {
+                    Button(role: .destructive) {
+                        modelContext.delete(shift)
+                    } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
+                }
+            }
+        } header: {
+            HStack {
+                Text(group.month.formatted(.dateTime.year().month(.wide)))
+                Spacer()
+                Text(MoneyFormatter.string(
+                    group.shifts.reduce(0) { $0 + $1.pay }, symbol: currencySymbol))
+            }
+        }
+    }
     }
 }
 
@@ -97,58 +107,73 @@ struct HoursSummaryView: View {
         return starts.sorted(by: >)
     }
 
+    @ViewBuilder
+    private var thisWeekSection: some View {
+    Section {
+        let limit = breakModeEnabled ? 40.0 : weeklyLimitHours
+        if let interval = calendar.dateInterval(of: .weekOfYear, for: Date()) {
+            let weekHours = allShifts
+                .filter { interval.contains($0.start) }
+                .reduce(0) { $0 + $1.paidHours }
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.t("This week", "এই সপ্তাহ")).font(.subheadline.weight(.semibold))
+                    Text("Student limit \(MoneyFormatter.hours(limit))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(MoneyFormatter.hours(weekHours))
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(weekHours > limit ? .red : .primary)
+            }
+        }
+    }
+    }
+
+    @ViewBuilder
+    private var monthSections: some View {
+    ForEach(months, id: \.self) { month in
+        let shifts = allShifts.filter {
+            calendar.isDate($0.start, equalTo: month, toGranularity: .month)
+        }
+        Section(month.formatted(.dateTime.year().month(.wide))) {
+            HStack {
+                Text(L.t("Total", "মোট"))
+                Spacer()
+                Text("\(shifts.count) shifts · \(MoneyFormatter.hours(shifts.reduce(0) { $0 + $1.paidHours }))")
+                    .fontWeight(.semibold)
+            }
+            ForEach(workplaces) { place in
+                let placeShifts = shifts.filter { $0.workplace?.id == place.id }
+                if !placeShifts.isEmpty {
+                    HStack(spacing: 8) {
+                        Circle().fill(place.color).frame(width: 10, height: 10)
+                        Text(place.name)
+                        Spacer()
+                        Text(MoneyFormatter.hours(placeShifts.reduce(0) { $0 + $1.paidHours }))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+    if months.isEmpty {
+        ContentUnavailableView(
+            L.t("No hours yet", "এখনো ঘণ্টা নেই"),
+            systemImage: "clock",
+            description: Text("Add shifts to see your hours summary."))
+    }
+    }
+
     var body: some View {
         List {
-            Section {
-                let limit = breakModeEnabled ? 40.0 : weeklyLimitHours
-                if let interval = calendar.dateInterval(of: .weekOfYear, for: Date()) {
-                    let weekHours = allShifts
-                        .filter { interval.contains($0.start) }
-                        .reduce(0) { $0 + $1.paidHours }
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L.t("This week", "এই সপ্তাহ")).font(.subheadline.weight(.semibold))
-                            Text("Student limit \(MoneyFormatter.hours(limit))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(MoneyFormatter.hours(weekHours))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(weekHours > limit ? .red : .primary)
-                    }
-                }
-            }
-            ForEach(months, id: \.self) { month in
-                let shifts = allShifts.filter {
-                    calendar.isDate($0.start, equalTo: month, toGranularity: .month)
-                }
-                Section(month.formatted(.dateTime.year().month(.wide))) {
-                    HStack {
-                        Text(L.t("Total", "মোট"))
-                        Spacer()
-                        Text("\(shifts.count) shifts · \(MoneyFormatter.hours(shifts.reduce(0) { $0 + $1.paidHours }))")
-                            .fontWeight(.semibold)
-                    }
-                    ForEach(workplaces) { place in
-                        let placeShifts = shifts.filter { $0.workplace?.id == place.id }
-                        if !placeShifts.isEmpty {
-                            HStack(spacing: 8) {
-                                Circle().fill(place.color).frame(width: 10, height: 10)
-                                Text(place.name)
-                                Spacer()
-                                Text(MoneyFormatter.hours(placeShifts.reduce(0) { $0 + $1.paidHours }))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            if months.isEmpty {
-                ContentUnavailableView(
-                    L.t("No hours yet", "এখনো ঘণ্টা নেই"),
-                    systemImage: "clock",
-                    description: Text("Add shifts to see your hours summary."))
-            }
+            thisWeekSection
+            monthSections
+            emptyState
         }
         .navigationTitle(L.t("Work Hours", "কাজের ঘণ্টা"))
     }

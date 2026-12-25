@@ -21,12 +21,12 @@ struct CalendarView: View {
     @State private var displayedMonth = Calendar.current.startOfMonth(for: Date())
     @State private var selectedDay: Date?
     @State private var editingShift: Shift?
-    @State private var addingShiftOn: Date?
+    @State private var addingShiftOn: IdentifiableDate?
     @State private var showingRecurring = false
-    @State private var bonusOn: Date?
-    @State private var planOn: Date?
-    @State private var memoOn: Date?
-    @State private var quickAddOn: Date?
+    @State private var bonusOn: IdentifiableDate?
+    @State private var planOn: IdentifiableDate?
+    @State private var memoOn: IdentifiableDate?
+    @State private var quickAddOn: IdentifiableDate?
 
     private var calendar: Calendar {
         var cal = Calendar.current
@@ -56,80 +56,74 @@ struct CalendarView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    summaryHeader
-                    if studentGuardEnabled { studentGuardCard }
-                    monthGrid
-                    if let selectedDay {
-                        dayDetail(day: selectedDay)
-                    }
+            scrollContent
+                .background(DS.pageBackground)
+                .overlay(alignment: .bottomTrailing) { floatingAddButton }
+                .navigationTitle("Arubaito")
+                .toolbar { toolbarContent }
+                .sheet(item: $editingShift) { shift in
+                    ShiftEditorView(shift: shift)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
-            }
-            .background(DS.pageBackground)
-            .overlay(alignment: .bottomTrailing) {
-                addMenu(day: selectedDay ?? Date(), prominent: true)
-                    .padding(.trailing, 20)
-                    .padding(.bottom, 16)
-            }
-            .navigationTitle("Arubaito")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    addMenu(day: selectedDay ?? Date())
+                .sheet(item: $addingShiftOn) { wrapper in
+                    ShiftEditorView(initialDate: wrapper.date)
                 }
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(L.t("Today", "আজ")) {
-                        withAnimation(.spring(duration: 0.4)) {
-                            displayedMonth = calendar.startOfMonth(for: Date())
-                            selectedDay = calendar.startOfDay(for: Date())
-                        }
-                    }
+                .sheet(isPresented: $showingRecurring) {
+                    RecurringShiftView()
+                }
+                .sheet(item: $bonusOn) { wrapper in
+                    BonusEditorView(initialDate: wrapper.date)
+                }
+                .sheet(item: $planOn) { wrapper in
+                    DayEntryEditorView(kind: .plan, initialDate: wrapper.date)
+                }
+                .sheet(item: $memoOn) { wrapper in
+                    DayEntryEditorView(kind: .memo, initialDate: wrapper.date)
+                }
+                .sheet(item: $quickAddOn) { wrapper in
+                    QuickAddView(day: wrapper.date)
+                }
+                .onAppear {
+                    if selectedDay == nil { selectedDay = calendar.startOfDay(for: Date()) }
+                    writeWidgetSnapshot()
+                }
+                .onChange(of: allShifts.count) { _, _ in writeWidgetSnapshot() }
+                .onChange(of: monthPay) { _, _ in writeWidgetSnapshot() }
+        }
+    }
+
+    private var scrollContent: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                summaryHeader
+                if studentGuardEnabled { studentGuardCard }
+                monthGrid
+                if let selectedDay {
+                    dayDetail(day: selectedDay)
                 }
             }
-            .sheet(item: $editingShift) { shift in
-                ShiftEditorView(shift: shift)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private var floatingAddButton: some View {
+        addMenu(day: selectedDay ?? Date(), prominent: true)
+            .padding(.trailing, 20)
+            .padding(.bottom, 16)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            addMenu(day: selectedDay ?? Date())
+        }
+        ToolbarItem(placement: .topBarLeading) {
+            Button(L.t("Today", "আজ")) {
+                withAnimation(.spring(duration: 0.4)) {
+                    displayedMonth = calendar.startOfMonth(for: Date())
+                    selectedDay = calendar.startOfDay(for: Date())
+                }
             }
-            .sheet(item: Binding(
-                get: { addingShiftOn.map { IdentifiableDate(date: $0) } },
-                set: { addingShiftOn = $0?.date }
-            )) { wrapper in
-                ShiftEditorView(initialDate: wrapper.date)
-            }
-            .sheet(isPresented: $showingRecurring) {
-                RecurringShiftView()
-            }
-            .sheet(item: Binding(
-                get: { bonusOn.map { IdentifiableDate(date: $0) } },
-                set: { bonusOn = $0?.date }
-            )) { wrapper in
-                BonusEditorView(initialDate: wrapper.date)
-            }
-            .sheet(item: Binding(
-                get: { planOn.map { IdentifiableDate(date: $0) } },
-                set: { planOn = $0?.date }
-            )) { wrapper in
-                DayEntryEditorView(kind: .plan, initialDate: wrapper.date)
-            }
-            .sheet(item: Binding(
-                get: { memoOn.map { IdentifiableDate(date: $0) } },
-                set: { memoOn = $0?.date }
-            )) { wrapper in
-                DayEntryEditorView(kind: .memo, initialDate: wrapper.date)
-            }
-            .sheet(item: Binding(
-                get: { quickAddOn.map { IdentifiableDate(date: $0) } },
-                set: { quickAddOn = $0?.date }
-            )) { wrapper in
-                QuickAddView(day: wrapper.date)
-            }
-            .onAppear {
-                if selectedDay == nil { selectedDay = calendar.startOfDay(for: Date()) }
-                writeWidgetSnapshot()
-            }
-            .onChange(of: allShifts.count) { _, _ in writeWidgetSnapshot() }
-            .onChange(of: monthPay) { _, _ in writeWidgetSnapshot() }
         }
     }
 
@@ -173,21 +167,25 @@ struct CalendarView: View {
                 }
             }
             if showWorkedSplit {
-                let split = PayEngine.workedVsScheduled(month: displayedMonth, shifts: allShifts)
-                HStack(spacing: 14) {
-                    Label("Worked \(MoneyFormatter.string(split.worked, symbol: currencySymbol))",
-                          systemImage: "checkmark.circle.fill")
-                    Label("Scheduled \(MoneyFormatter.string(split.scheduled, symbol: currencySymbol))",
-                          systemImage: "clock.fill")
-                    Spacer()
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                workedSplitRow
             }
         }
         .padding(18)
         .glassSurface(cornerRadius: 24)
         .padding(.top, 8)
+    }
+
+    private var workedSplitRow: some View {
+        let split = PayEngine.workedVsScheduled(month: displayedMonth, shifts: allShifts)
+        return HStack(spacing: 14) {
+            Label("Worked \(MoneyFormatter.string(split.worked, symbol: currencySymbol))",
+                  systemImage: "checkmark.circle.fill")
+            Label("Scheduled \(MoneyFormatter.string(split.scheduled, symbol: currencySymbol))",
+                  systemImage: "clock.fill")
+            Spacer()
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
     }
 
     private func moveMonth(by value: Int) {
@@ -264,7 +262,6 @@ struct CalendarView: View {
         )
     }
 
-    @ViewBuilder
     private func dayCell(_ day: Date) -> some View {
         let inMonth = calendar.isDate(day, equalTo: displayedMonth, toGranularity: .month)
         let isToday = calendar.isDateInToday(day)
@@ -274,62 +271,14 @@ struct CalendarView: View {
         let entries = dayEntries.filter { calendar.isDate($0.date, inSameDayAs: day) }
         let mode = CalendarDisplayMode(rawValue: displayModeRaw) ?? .time
 
-        Button {
+        return Button {
             Haptics.selection()
             withAnimation(.spring(duration: 0.3)) { selectedDay = day }
         } label: {
             VStack(spacing: 2) {
-                Text("\(calendar.component(.day, from: day))")
-                    .font(.subheadline.weight(isToday ? .bold : .regular))
-                    .foregroundStyle(isToday ? .white
-                        : holiday != nil ? DS.danger
-                        : (inMonth ? .primary : .secondary.opacity(0.5)))
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(isToday ? Color.accentColor : .clear))
-
-                VStack(spacing: 2) {
-                    if mode == .dot {
-                        HStack(spacing: 3) {
-                            ForEach(dayShifts.prefix(4)) { shift in
-                                Circle()
-                                    .fill(shift.displayColor)
-                                    .frame(width: 6, height: 6)
-                            }
-                            ForEach(entries.prefix(2)) { entry in
-                                Circle()
-                                    .fill(entry.color)
-                                    .frame(width: 6, height: 6)
-                            }
-                        }
-                        .frame(height: 12)
-                    } else {
-                        ForEach(dayShifts.prefix(2)) { shift in
-                            Text(mode == .time ? shift.start.timeText : shift.displayName)
-                                .font(.system(size: 8, weight: .semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 3)
-                                .padding(.vertical, 1)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(shift.displayColor.opacity(0.22))
-                                )
-                                .foregroundStyle(.primary)
-                        }
-                        if dayShifts.count > 2 {
-                            Text("+\(dayShifts.count - 2)")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let holiday {
-                        Text(holiday)
-                            .font(.system(size: 6, weight: .medium))
-                            .foregroundStyle(DS.danger.opacity(0.85))
-                            .lineLimit(1)
-                    }
-                }
-                .frame(height: 34, alignment: .top)
+                dayNumber(day, inMonth: inMonth, isToday: isToday, hasHoliday: holiday != nil)
+                dayMarkers(dayShifts: dayShifts, entries: entries, holiday: holiday, mode: mode)
+                    .frame(height: 34, alignment: .top)
             }
             .padding(.vertical, 3)
             .background(
@@ -345,43 +294,83 @@ struct CalendarView: View {
         .accessibilityLabel("\(day.dayText), \(dayShifts.count) shifts")
     }
 
-    // MARK: - Selected day
+    private func dayNumber(_ day: Date, inMonth: Bool, isToday: Bool, hasHoliday: Bool) -> some View {
+        let tint: Color = isToday ? .white
+            : hasHoliday ? DS.danger
+            : (inMonth ? .primary : .secondary.opacity(0.5))
+        return Text("\(calendar.component(.day, from: day))")
+            .font(.subheadline.weight(isToday ? .bold : .regular))
+            .foregroundStyle(tint)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(isToday ? Color.accentColor : .clear))
+    }
 
     @ViewBuilder
+    private func dayMarkers(dayShifts: [Shift], entries: [DayEntry],
+                            holiday: String?, mode: CalendarDisplayMode) -> some View {
+        VStack(spacing: 2) {
+            if mode == .dot {
+                dotMarkers(dayShifts: dayShifts, entries: entries)
+            } else {
+                chipMarkers(dayShifts: dayShifts, mode: mode)
+            }
+            if let holiday {
+                Text(holiday)
+                    .font(.system(size: 6, weight: .medium))
+                    .foregroundStyle(DS.danger.opacity(0.85))
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func dotMarkers(dayShifts: [Shift], entries: [DayEntry]) -> some View {
+        HStack(spacing: 3) {
+            ForEach(dayShifts.prefix(4)) { shift in
+                Circle()
+                    .fill(shift.displayColor)
+                    .frame(width: 6, height: 6)
+            }
+            ForEach(entries.prefix(2)) { entry in
+                Circle()
+                    .fill(entry.color)
+                    .frame(width: 6, height: 6)
+            }
+        }
+        .frame(height: 12)
+    }
+
+    @ViewBuilder
+    private func chipMarkers(dayShifts: [Shift], mode: CalendarDisplayMode) -> some View {
+        ForEach(dayShifts.prefix(2)) { shift in
+            Text(mode == .time ? shift.start.timeText : shift.displayName)
+                .font(.system(size: 8, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 1)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(shift.displayColor.opacity(0.22))
+                )
+                .foregroundStyle(.primary)
+        }
+        if dayShifts.count > 2 {
+            Text("+\(dayShifts.count - 2)")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Selected day
+
     private func dayDetail(day: Date) -> some View {
         let dayShifts = allShifts.filter { calendar.isDate($0.start, inSameDayAs: day) }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(day.dayText)
-                        .font(.headline)
-                    if let holiday = JapaneseHolidays.name(for: day) {
-                        Text(holiday)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DS.danger)
-                    }
-                }
-                Spacer()
-                Button {
-                    quickAddOn = day
-                } label: {
-                    Label(L.t("Quick add", "ঝটপট যোগ"), systemImage: "bolt.fill")
-                        .font(.subheadline.weight(.semibold))
-                }
-                addMenu(day: day)
-            }
-            let entries = dayEntries.filter { calendar.isDate($0.date, inSameDayAs: day) }
-            let dayBonuses = bonuses.filter { calendar.isDate($0.date, inSameDayAs: day) }
+        let entries = dayEntries.filter { calendar.isDate($0.date, inSameDayAs: day) }
+        let dayBonuses = bonuses.filter { calendar.isDate($0.date, inSameDayAs: day) }
+        return VStack(alignment: .leading, spacing: 10) {
+            dayDetailHeader(day: day)
             if dayShifts.isEmpty && entries.isEmpty && dayBonuses.isEmpty {
-                Card {
-                    HStack(spacing: 10) {
-                        Image(systemName: "moon.zzz")
-                            .foregroundStyle(.secondary)
-                        Text(L.t("No shifts — day off.", "শিফট নেই — ছুটির দিন।"))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                }
+                emptyDayCard
             }
             ForEach(dayShifts) { shift in
                 Button { editingShift = shift } label: {
@@ -395,51 +384,93 @@ struct CalendarView: View {
                 }
             }
             ForEach(entries) { entry in
-                Card {
-                    HStack(spacing: 10) {
-                        Image(systemName: entry.kind.icon)
-                            .foregroundStyle(entry.color)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title).font(.subheadline.weight(.semibold))
-                            if let start = entry.start {
-                                Text("\(start.timeText)\(entry.end.map { " – \($0.timeText)" } ?? "")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            } else {
-                                Text(entry.kind.title)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                    }
-                }
-                .contextMenu {
-                    Button(role: .destructive) {
-                        modelContext.delete(entry)
-                    } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
-                }
+                entryRow(entry)
             }
             ForEach(dayBonuses) { bonus in
-                Card {
-                    HStack(spacing: 10) {
-                        Image(systemName: "gift.fill").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(bonus.title).font(.subheadline.weight(.semibold))
-                            if let place = bonus.workplace {
-                                Text(place.name).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Text("+" + MoneyFormatter.string(bonus.amount, symbol: currencySymbol))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .contextMenu {
-                    Button(role: .destructive) {
-                        modelContext.delete(bonus)
-                    } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
+                bonusRow(bonus)
+            }
+        }
+    }
+
+    private func dayDetailHeader(day: Date) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(day.dayText)
+                    .font(.headline)
+                if let holiday = JapaneseHolidays.name(for: day) {
+                    Text(holiday)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.danger)
                 }
             }
+            Spacer()
+            Button {
+                quickAddOn = IdentifiableDate(date: day)
+            } label: {
+                Label(L.t("Quick add", "ঝটপট যোগ"), systemImage: "bolt.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
+            addMenu(day: day)
+        }
+    }
+
+    private var emptyDayCard: some View {
+        Card {
+            HStack(spacing: 10) {
+                Image(systemName: "moon.zzz")
+                    .foregroundStyle(.secondary)
+                Text(L.t("No shifts — day off.", "শিফট নেই — ছুটির দিন।"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+    }
+
+    private func entryRow(_ entry: DayEntry) -> some View {
+        Card {
+            HStack(spacing: 10) {
+                Image(systemName: entry.kind.icon)
+                    .foregroundStyle(entry.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title).font(.subheadline.weight(.semibold))
+                    if let start = entry.start {
+                        Text("\(start.timeText)\(entry.end.map { " – \($0.timeText)" } ?? "")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(entry.kind.title)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                modelContext.delete(entry)
+            } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
+        }
+    }
+
+    private func bonusRow(_ bonus: BonusEntry) -> some View {
+        Card {
+            HStack(spacing: 10) {
+                Image(systemName: "gift.fill").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bonus.title).font(.subheadline.weight(.semibold))
+                    if let place = bonus.workplace {
+                        Text(place.name).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Text("+" + MoneyFormatter.string(bonus.amount, symbol: currencySymbol))
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                modelContext.delete(bonus)
+            } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
         }
     }
 
@@ -496,22 +527,22 @@ struct CalendarView: View {
 
     private func addMenu(day: Date, prominent: Bool = false) -> some View {
         Menu {
-            Button { addingShiftOn = day } label: {
+            Button { addingShiftOn = IdentifiableDate(date: day) } label: {
                 Label(L.t("Add shift", "শিফট যোগ করো"), systemImage: "briefcase.fill")
             }
-            Button { quickAddOn = day } label: {
+            Button { quickAddOn = IdentifiableDate(date: day) } label: {
                 Label(L.t("Quick add (favorites)", "ঝটপট যোগ (পছন্দের)"), systemImage: "bolt.fill")
             }
             Button { showingRecurring = true } label: {
                 Label(L.t("Recurring shift", "নিয়মিত শিফট"), systemImage: "repeat")
             }
-            Button { bonusOn = day } label: {
+            Button { bonusOn = IdentifiableDate(date: day) } label: {
                 Label(L.t("Bonus / allowance", "বোনাস / ভাতা"), systemImage: "gift.fill")
             }
-            Button { planOn = day } label: {
+            Button { planOn = IdentifiableDate(date: day) } label: {
                 Label(L.t("Add plan", "প্ল্যান যোগ করো"), systemImage: "calendar.badge.plus")
             }
-            Button { memoOn = day } label: {
+            Button { memoOn = IdentifiableDate(date: day) } label: {
                 Label(L.t("Add memo", "মেমো যোগ করো"), systemImage: "note.text")
             }
         } label: {
