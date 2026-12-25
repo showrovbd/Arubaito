@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Arubaito</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!-- Deep links: arubaito://voice-add, arubaito://add-shift,
+	     arubaito://today, arubaito://salary -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.showrov.arubaito</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>arubaito</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Home Screen quick actions (long-press the app icon). Types are
+	     routed in ArubaitoApp.swift via DeepLink(shortcutType:). -->
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.showrov.arubaito.voice-add</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Voice Add</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>Speak a shift to add it</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>mic.fill</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.showrov.arubaito.add-shift</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Add Shift</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>calendar.badge.plus</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.showrov.arubaito.today</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Today</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>Today's shift</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>briefcase.fill</string>
+		</dict>
+	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Arubaito uses the microphone so you can add a shift by speaking, in Bangla or English. / কথা বলে শিফট যোগ করতে মাইক্রোফোন লাগবে।</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Arubaito recognises your speech (Bangla or English) to fill in the shift you describe. / আপনার কথা শুনে শিফটের সময় আর জায়গা বুঝতে স্পিচ রিকগনিশন লাগবে।</string>
+</dict>
+</plist>
