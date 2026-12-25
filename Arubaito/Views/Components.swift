@@ -81,3 +81,32 @@ extension Date {
         formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 }
+
+/// Light haptic feedback for key interactions.
+enum Haptics {
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+    static func impact() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+}
+
+/// Section header with icon, used across Salary / Analytics / Settings.
+struct SectionTitle: View {
+    let title: String
+    var icon: String? = nil
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon {
+                Image(systemName: icon)
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text(title).font(.headline)
+            Spacer()
+        }
+    }
+}
