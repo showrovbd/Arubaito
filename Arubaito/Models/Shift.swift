@@ -19,12 +19,12 @@ enum ShiftLabel: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .none: return .gray
-        case .early: return .orange
-        case .mid: return .teal
-        case .late: return .indigo
-        case .night: return .purple
-        case .help: return .pink
-        case .training: return .green
+        case .early: return Color(hex: "#C4A484")
+        case .mid: return Color(hex: "#8FA6B8")
+        case .late: return Color(hex: "#6467A8")
+        case .night: return Color(hex: "#5E6B7A")
+        case .help: return Color(hex: "#B5838D")
+        case .training: return Color(hex: "#A8B5A0")
         }
     }
 }
