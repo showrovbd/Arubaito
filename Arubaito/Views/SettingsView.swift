@@ -23,6 +23,7 @@ struct SettingsView: View {
     @AppStorage(ReminderManager.homeStationKey) private var homeStation = ""
     @AppStorage(ReminderManager.workDayReminderKey) private var workDayReminder = false
     @AppStorage(ReminderManager.leaveHomeAlertKey) private var leaveHomeAlert = false
+    @AppStorage(TransitService.apiKeyKey) private var googleMapsAPIKey = ""
     @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
     @AppStorage(SettingsKey.spotBaitoEnabled) private var spotBaitoEnabled = true
     @AppStorage(SettingsKey.showWorkedSplit) private var showWorkedSplit = true
@@ -245,6 +246,20 @@ struct SettingsView: View {
                     .frame(maxWidth: 190)
                     .refValuePill()
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L.t("Google Maps API key (real-time trains)",
+                         "Google Maps API key (রিয়েল-টাইম ট্রেন)"))
+                SecureField("AIza…", text: $googleMapsAPIKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .refValuePill()
+                Text(googleMapsAPIKey.trimmingCharacters(in: .whitespaces).isEmpty
+                     ? L.t("Optional. With your own key, leave-home alerts show the exact train. Without it, travel-time estimates are used.",
+                           "ঐচ্ছিক। নিজের key থাকলে ঠিক কোন ট্রেন ধরতে হবে তা দেখাবে। না থাকলে আনুমানিক সময় ব্যবহার হবে।")
+                     : L.t("Real-time trains on — plans refresh when the app opens.",
+                           "রিয়েল-টাইম ট্রেন চালু — app খুললেই আপডেট হবে।"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders).tint(DS.accent)
             Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices).tint(DS.accent)
         } header: {
@@ -256,6 +271,15 @@ struct SettingsView: View {
         .onChange(of: leaveHomeAlert) { _, _ in rescheduleNotifications() }
         .onChange(of: shiftReminders) { _, _ in rescheduleNotifications() }
         .onChange(of: paydayNotices) { _, _ in rescheduleNotifications() }
+        .onChange(of: googleMapsAPIKey) { _, _ in
+            homeStationRescheduleTask?.cancel()
+            homeStationRescheduleTask = Task {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard !Task.isCancelled else { return }
+                _ = await TransitService.refreshUpcoming(shifts: shifts)
+                rescheduleNotifications(requestAuthorization: false)
+            }
+        }
         .onChange(of: homeStation) { _, _ in
             // Debounce: reschedule once typing pauses, and never
             // prompt for permission just for editing the station.

@@ -410,6 +410,7 @@ struct CalendarView: View {
                 studentGuardStrip(data)
             }
             dayDetailHeader(data)
+            trainCard(data)
             dayDetailBody(data)
             bottomButtons(day: data.selectedDay)
                 .padding(.top, 4)
@@ -493,6 +494,33 @@ struct CalendarView: View {
             }
         }
         .padding(.top, 2)
+    }
+
+    /// Real-time train for the selected day's first upcoming shift,
+    /// when a Google Maps plan is cached (API key in Settings).
+    /// Hidden otherwise — travel-minutes logic stays in reminders.
+    @ViewBuilder
+    private func trainCard(_ data: PreparedData) -> some View {
+        if let shift = data.selectedShifts.first(where: { $0.start > Date() }),
+           let plan = TransitService.cachedPlan(shiftID: shift.id,
+                                                shiftStart: shift.start) {
+            HStack(spacing: 10) {
+                Image(systemName: "tram.fill")
+                    .foregroundStyle(DS.accentDark)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plan.summary)
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(L.t("Arrives \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)",
+                             "পৌঁছাবে \(TransitService.hhmm(plan.arrival)) · \(shift.displayName) \(shift.start.timeText)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(DS.cardBackground))
+        }
     }
 
     @ViewBuilder

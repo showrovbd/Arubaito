@@ -13,6 +13,7 @@ import SwiftData
 ///   Settings when the toggles change.
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(SettingsKey.duplicateCleanupVersion) private var duplicateCleanupVersion = 0
     @ObservedObject private var themeStore = ThemeStore.shared
     @AppStorage(SettingsKey.onboardingDone) private var onboardingDone = false
@@ -79,6 +80,9 @@ struct ContentView: View {
             ShiftEditorView(initialDate: Date())
         }
         .onAppear { consumeDeepLink() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshTransitPlans() }
+        }
         .onChange(of: deepLinkRouter.pending) { _, _ in consumeDeepLink() }
         .onChange(of: onboardingDone) { _, _ in consumeDeepLink() }
     }
@@ -124,6 +128,25 @@ struct ContentView: View {
         let shifts = (try? modelContext.fetch(FetchDescriptor<Shift>())) ?? []
         let workplaces = (try? modelContext.fetch(FetchDescriptor<Workplace>())) ?? []
         ReminderManager.reschedule(shifts: shifts, workplaces: workplaces)
+        refreshTransitPlans()
+    }
+
+    /// Real-time trains (Google Maps Directions, his own API key):
+    /// refresh plans for the next 7 days on launch/foreground, then
+    /// reschedule reminders + widget snapshot with exact times.
+    /// No key / API error = silently keep travel-minutes fallback.
+    private func refreshTransitPlans() {
+        guard TransitService.hasKey else { return }
+        Task { @MainActor in
+            let shifts = (try? modelContext.fetch(
+                FetchDescriptor<Shift>(sortBy: [SortDescriptor(\.start)]))) ?? []
+            guard await TransitService.refreshUpcoming(shifts: shifts)
+            else { return }
+            let workplaces = (try? modelContext.fetch(
+                FetchDescriptor<Workplace>())) ?? []
+            ReminderManager.reschedule(shifts: shifts, workplaces: workplaces)
+            SnapshotRefresher.refresh(in: modelContext)
+        }
     }
 
     /// Builds the tab only after its first visit; afterwards it stays in
