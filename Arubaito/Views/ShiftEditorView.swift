@@ -192,7 +192,7 @@ struct ShiftEditorView: View {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
                             Text(MoneyFormatter.string(previewPay, symbol: currencySymbol))
-                                .font(.title3.weight(.bold))
+                                .font(DSFont.heading).monospacedDigit()
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
