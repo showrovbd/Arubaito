@@ -36,10 +36,10 @@ final class DayEntry {
     var kindRaw: String = DayEntryKind.plan.rawValue
     var start: Date?
     var end: Date?
-    var colorHex: String = "#48DBFB"
+    var colorHex: String = "#8FA6B8"
 
     init(date: Date, title: String, kind: DayEntryKind = .plan,
-         start: Date? = nil, end: Date? = nil, colorHex: String = "#48DBFB") {
+         start: Date? = nil, end: Date? = nil, colorHex: String = "#8FA6B8") {
         self.id = UUID()
         self.date = date
         self.title = title
