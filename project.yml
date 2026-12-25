@@ -20,6 +20,7 @@ targets:
       - path: Arubaito
         excludes:
           - Arubaito.entitlements
+          - Info.plist
       - path: Shared
     entitlements:
       path: Arubaito/Arubaito.entitlements
@@ -32,12 +33,16 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.showrov.arubaito
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
-        INFOPLIST_KEY_UILaunchStoryboardName: ""
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        # Custom Info.plist (Arubaito/Info.plist): UIApplicationShortcutItems
+        # and CFBundleURLTypes cannot be expressed via INFOPLIST_KEY_*.
+        # The keys previously generated from INFOPLIST_KEY_* (scene
+        # manifest, launch screen, portrait orientation) now live in that
+        # file; bundle id / version still come from build settings via
+        # $(...) variables in the plist.
+        INFOPLIST_FILE: Arubaito/Info.plist
+        GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        GENERATE_INFOPLIST_FILE: true
 
   ArubaitoWidget:
     type: app-extension
