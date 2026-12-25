@@ -112,20 +112,23 @@ enum DS {
     static let accent = Color(hex: "#FFD21F")
     /// Text/icon colour on top of `accent`.
     static let accentInk = Color.black
-    /// Darker yellow, readable as text/icon on light backgrounds.
-    static let accentDark = Color(hex: "#D9A400")
+    /// Darker yellow, readable as text/icon on light backgrounds
+    /// (brighter in dark mode so it stays readable on dark cards).
+    static var accentDark: Color { dynamic(light: "#D9A400", dark: "#FFD21F") }
 
-    /// Warm yellow header, fading to pale yellow/lavender.
-    static let headerTop = Color(hex: "#FFDE45")
-    static let headerBottom = Color(hex: "#FFF3B0")
+    /// Warm yellow header, fading to pale yellow/lavender. Dark mode
+    /// uses a deep warm amber so header text can stay adaptive
+    /// (.primary) instead of black-on-bright-yellow.
+    static var headerTop: Color { dynamic(light: "#FFDE45", dark: "#6E5700") }
+    static var headerBottom: Color { dynamic(light: "#FFF3B0", dark: "#3A3319") }
     static var headerGradient: LinearGradient {
         LinearGradient(colors: [headerTop, headerBottom],
                        startPoint: .top, endPoint: .bottom)
     }
 
     /// Calendar semantics.
-    static let sunday = Color(hex: "#E5484D")
-    static let saturday = Color(hex: "#C99200")
+    static var sunday: Color { dynamic(light: "#E5484D", dark: "#FF7A7E") }
+    static var saturday: Color { dynamic(light: "#C99200", dark: "#E8B93C") }
     /// Pale yellow fill behind today.
     static var todayFill: Color { dynamic(light: "#FFF0B3", dark: "#4A3F14") }
     /// Paler yellow fill behind the selected day.
@@ -134,8 +137,8 @@ enum DS {
     /// Hairline border for cards and glass surfaces.
     static var hairline: Color { Color.primary.opacity(0.08) }
     /// Semantic colours (aligned with the calendar palette).
-    static let warning = Color(hex: "#C99200")
-    static let danger = Color(hex: "#E5484D")
+    static var warning: Color { saturday }
+    static var danger: Color { sunday }
 }
 
 enum CalendarDisplayMode: String, CaseIterable, Identifiable {
