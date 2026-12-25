@@ -102,9 +102,13 @@ struct ShiftEditorView: View {
         guard let workplace else {
             return (Double(spotAmountText) ?? 0) + adjustment
         }
-        let draft = Shift(start: startDate, end: endDate, breakMinutes: breakMinutes, workplace: workplace)
-        draft.isPaidLeave = isPaidLeave
-        return WageCalculator.shiftPay(shift: draft, workplace: workplace) + adjustment
+        // Pure calculation only — never build a draft Shift here:
+        // linking a new @Model to a managed Workplace auto-inserts it,
+        // which saved a duplicate shift on every render.
+        return WageCalculator.shiftPay(start: startDate, end: endDate,
+                                       breakMinutes: breakMinutes,
+                                       isPaidLeave: isPaidLeave,
+                                       workplace: workplace) + adjustment
     }
 
     private var paidHours: Double {
@@ -322,6 +326,7 @@ struct ShiftEditorView: View {
             TextField("17", value: hour, format: .number)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+                .lineLimit(1)
                 .frame(width: 44)
                 .onChange(of: hour.wrappedValue) { _, value in
                     hour.wrappedValue = min(23, max(0, value))
@@ -330,6 +335,7 @@ struct ShiftEditorView: View {
             TextField("00", value: minute, format: .number)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+                .lineLimit(1)
                 .frame(width: 44)
                 .onChange(of: minute.wrappedValue) { _, value in
                     minute.wrappedValue = min(59, max(0, value))

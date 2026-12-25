@@ -478,22 +478,30 @@ struct TimeRow: View {
             Text(title)
             Spacer()
             HStack(spacing: 2) {
-            Picker("\(title) hour", selection: $hour) {
-                ForEach(0..<24, id: \.self) { h in
-                    Text(String(format: "%02d", h)).tag(h)
+                Picker("\(title) hour", selection: $hour) {
+                    ForEach(0..<24, id: \.self) { h in
+                        Text(String(format: "%02d", h)).tag(h)
+                    }
                 }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            Text(":").foregroundStyle(.secondary)
-            Picker("\(title) minute", selection: $minute) {
-                ForEach([0, 15, 30, 45], id: \.self) { m in
-                    Text(String(format: "%02d", m)).tag(m)
+                .pickerStyle(.menu)
+                .labelsHidden()
+                // Fixed width + no wrapping: without this the menu
+                // label collapses and "17" stacks as 1 over 7.
+                .frame(width: 52)
+                .fixedSize(horizontal: true, vertical: false)
+                Text(":").foregroundStyle(.secondary)
+                Picker("\(title) minute", selection: $minute) {
+                    ForEach([0, 15, 30, 45], id: \.self) { m in
+                        Text(String(format: "%02d", m)).tag(m)
+                    }
                 }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 52)
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            }
+            .font(.body.monospacedDigit())
+            .lineLimit(1)
             .refValuePill()
         }
     }

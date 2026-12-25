@@ -65,14 +65,15 @@ struct ContentView: View {
         }
     }
 
-    /// One-time cleanup (v1): removes exact-duplicate shifts created
-    /// by repeated Save taps in earlier builds. Runs once per install;
-    /// the Menu > Tools button can re-run it manually any time.
+    /// Duplicate cleanup (v2): earlier builds auto-inserted duplicate
+    /// shifts live (draft preview model linked to a workplace), so this
+    /// now runs on EVERY launch — a cheap single pass that only writes
+    /// when duplicates actually exist — until the store stays clean.
+    /// The version flag records that the v2 sweep has completed once.
     private func runDuplicateCleanupIfNeeded() {
-        guard duplicateCleanupVersion < 1 else { return }
         do {
             try ShiftDuplicateCleanup.removeDuplicates(in: modelContext)
-            duplicateCleanupVersion = 1
+            if duplicateCleanupVersion < 2 { duplicateCleanupVersion = 2 }
         } catch {
             // Leave the version unset so it retries on next launch.
         }

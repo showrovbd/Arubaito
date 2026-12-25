@@ -218,17 +218,25 @@ struct CalendarView: View {
     private func topSection(_ data: PreparedData) -> some View {
         VStack(spacing: 0) {
             headerRow(data)
-            // Compact month pay under the title (reference has no pay card).
-            Text(payLine(data))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.black.opacity(0.65))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 36)
+            // Compact month pay under the title (reference has no pay
+            // card). Two short lines so it can never truncate into or
+            // overlap the weekday row, even with huge totals.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(payLineTop(data))
+                if showWorkedSplit {
+                    Text(payLineSplit(data))
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Color.primary.opacity(0.65))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 36)
+            .padding(.top, 2)
             weekdayRow(data)
-                .padding(.top, 12)
+                .padding(.top, 14)
                 .padding(.bottom, 6)
             monthGrid(data)
         }
@@ -277,18 +285,18 @@ struct CalendarView: View {
             displayModeMenu
             addMenu(day: data.selectedDay)
         }
-        .foregroundStyle(.black)
+        .foregroundStyle(.primary)
         .buttonStyle(.plain)
     }
 
-    private func payLine(_ data: PreparedData) -> String {
-        var line = "\(L.t("Expected", "সম্ভাব্য")) \(MoneyFormatter.string(data.monthPay, symbol: currencySymbol))"
+    private func payLineTop(_ data: PreparedData) -> String {
+        "\(L.t("Expected", "সম্ভাব্য")) \(MoneyFormatter.string(data.monthPay, symbol: currencySymbol))"
             + " · \(MoneyFormatter.hours(data.monthHours)) · \(data.monthShiftCount) \(L.t("shifts", "শিফট"))"
-        if showWorkedSplit {
-            line += " · \(L.t("Worked", "হয়েছে")) \(MoneyFormatter.string(data.workedPay, symbol: currencySymbol))"
-                + " / \(L.t("Scheduled", "আসছে")) \(MoneyFormatter.string(data.scheduledPay, symbol: currencySymbol))"
-        }
-        return line
+    }
+
+    private func payLineSplit(_ data: PreparedData) -> String {
+        "\(L.t("Worked", "হয়েছে")) \(MoneyFormatter.string(data.workedPay, symbol: currencySymbol))"
+            + " / \(L.t("Scheduled", "আসছে")) \(MoneyFormatter.string(data.scheduledPay, symbol: currencySymbol))"
     }
 
     /// Small dark pill (reference top-right) switching dot / time / name.
@@ -339,7 +347,7 @@ struct CalendarView: View {
         switch weekday {
         case 1: return DS.sunday
         case 7: return DS.saturday
-        default: return .black
+        default: return .primary
         }
     }
 
@@ -410,7 +418,7 @@ struct CalendarView: View {
     private func studentGuardStrip(_ data: PreparedData) -> some View {
         let limit = effectiveLimit
         let ratio = limit > 0 ? data.weekHours / limit : 0
-        let tint: Color = ratio >= 1 ? DS.danger : (ratio >= 0.85 ? DS.warning : .black)
+        let tint: Color = ratio >= 1 ? DS.danger : (ratio >= 0.85 ? DS.warning : DS.accentDark)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(breakModeEnabled
@@ -424,7 +432,7 @@ struct CalendarView: View {
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.black.opacity(0.08))
+                    Capsule().fill(Color.primary.opacity(0.10))
                     Capsule().fill(tint)
                         .frame(width: geo.size.width * min(max(ratio, 0), 1))
                 }
@@ -538,7 +546,7 @@ struct CalendarView: View {
                 Text(title)
                     .font(.system(size: 15, weight: .semibold))
             }
-            .foregroundStyle(.black)
+            .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .background(Capsule().fill(DS.cardBackground))
@@ -582,7 +590,7 @@ struct CalendarView: View {
                             Text(L.t("Paid leave", "বেতনসহ ছুটি"))
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(Color.black.opacity(0.06)))
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -776,7 +784,7 @@ private struct DayCellView: View, Equatable {
         } else if model.weekday == 7 {
             base = DS.saturday
         } else {
-            base = .black
+            base = .primary
         }
         return model.inMonth ? base : base.opacity(0.35)
     }
@@ -845,7 +853,7 @@ private struct DayCellView: View, Equatable {
                 ForEach(model.chips) { chip in
                     Text(chip.text)
                         .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.black.opacity(0.8))
+                        .foregroundStyle(Color.primary.opacity(0.85))
                         .lineLimit(1)
                         .padding(.horizontal, 3)
                         .padding(.vertical, 1)
