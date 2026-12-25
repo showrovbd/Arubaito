@@ -28,35 +28,46 @@ enum WageCalculator {
     /// Full per-shift pay for a workplace (hourly / daily; monthly salary is
     /// added once per month by PayEngine). Includes per-shift transport.
     static func shiftPay(shift: Shift, workplace: Workplace) -> Double {
+        shiftPay(start: shift.start, end: shift.end,
+                 breakMinutes: shift.breakMinutes,
+                 isPaidLeave: shift.isPaidLeave, workplace: workplace)
+    }
+
+    /// Pure pay calculation from plain values — creates NO SwiftData
+    /// model. Use this for previews/drafts: constructing a `Shift` and
+    /// linking it to a managed `Workplace` auto-inserts it into the
+    /// context, which persisted a duplicate shift on every render.
+    static func shiftPay(start: Date, end: Date, breakMinutes: Int,
+                         isPaidLeave: Bool, workplace: Workplace) -> Double {
         switch workplace.payType {
         case .daily:
             return workplace.rounding.apply(workplace.dailyWage + workplace.transportPerShift)
         case .monthly:
             return workplace.transportPerShift
         case .hourly:
-            let rate = workplace.hourlyRate(on: shift.start)
+            let rate = workplace.hourlyRate(on: start)
             guard rate > 0 else { return workplace.transportPerShift }
-            if shift.isPaidLeave {
+            let total = max(0, Int(end.timeIntervalSince(start) / 60))
+            let paidRaw = max(0, total - breakMinutes)
+            if isPaidLeave {
                 // Paid leave: scheduled paid hours at base rate, no premiums.
-                let minutes = roundedMinutes(shift.paidMinutes, unit: workplace.calcUnitMinutes)
+                let minutes = roundedMinutes(paidRaw, unit: workplace.calcUnitMinutes)
                 return workplace.rounding.apply(Double(minutes) / 60 * rate + workplace.transportPerShift)
             }
-            let total = shift.durationMinutes
             guard total > 0 else { return workplace.transportPerShift }
-            let paidRaw = shift.paidMinutes
             guard paidRaw > 0 else { return workplace.transportPerShift }
             let paid = roundedMinutes(paidRaw, unit: workplace.calcUnitMinutes)
             let ratio = Double(paidRaw) / Double(total)
 
             var amount = Double(paid) / 60 * rate
             if workplace.nightPremiumEnabled {
-                let night = Double(nightMinutes(start: shift.start, end: shift.end)) * ratio
+                let night = Double(nightMinutes(start: start, end: end)) * ratio
                 amount += night / 60 * rate * workplace.nightPremiumRate
             }
             if workplace.overtimeEnabled, paid > 480 {
                 amount += Double(paid - 480) / 60 * rate * workplace.overtimeRate
             }
-            if workplace.holidayPremiumEnabled, JapaneseHolidays.isHoliday(shift.start) {
+            if workplace.holidayPremiumEnabled, JapaneseHolidays.isHoliday(start) {
                 amount += Double(paid) / 60 * rate * workplace.holidayPremiumRate
             }
             amount += workplace.transportPerShift
