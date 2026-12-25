@@ -287,6 +287,7 @@ private struct ShiftSummary: View {
     let end: Date?
     let leaveBy: Date?
     var showLeaveBy: Bool = true
+    var trainText: String? = nil
 
     var body: some View {
         if let start, let name {
@@ -301,7 +302,8 @@ private struct ShiftSummary: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 if showLeaveBy, let leaveBy, leaveBy > view.now {
-                    Label("Leave by \(W.time(leaveBy)) · \(W.relative(to: leaveBy, from: view.now))",
+                    Label(trainText.map { "Leave by \(W.time(leaveBy)) · \($0)" }
+                          ?? "Leave by \(W.time(leaveBy)) · \(W.relative(to: leaveBy, from: view.now))",
                           systemImage: "tram.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(W.secondary)
@@ -341,7 +343,8 @@ struct TodayShiftWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             WidgetHeader(snapshot: v.s, title: "Today")
             ShiftSummary(view: v, name: v.todayName, start: v.todayStart,
-                         end: v.todayEnd, leaveBy: v.todayLeaveBy)
+                         end: v.todayEnd, leaveBy: v.todayLeaveBy,
+                         trainText: v.s.todayTrainText)
             Spacer(minLength: 0)
             if family == .systemMedium {
                 HStack(spacing: 8) {
@@ -470,7 +473,8 @@ struct MonthPayWidgetView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("TODAY").font(.caption2.weight(.bold)).foregroundStyle(W.secondary)
                         ShiftSummary(view: v, name: v.todayName, start: v.todayStart,
-                                     end: v.todayEnd, leaveBy: v.todayLeaveBy)
+                                     end: v.todayEnd, leaveBy: v.todayLeaveBy,
+                         trainText: v.s.todayTrainText)
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 4) {
