@@ -1,9 +1,9 @@
 import Foundation
 
-/// Real-time transit via the Google Maps Directions API, using
+/// Real-time transit via the Google Routes API, using
 /// Showrov's OWN API key (entered in Settings, stored in
 /// UserDefaults — never shipped in the app, never sent anywhere
-/// except to Google's Directions endpoint).
+/// except to Google's Routes endpoint).
 ///
 /// Flow: `refreshUpcoming` (app launch / foreground) fetches plans
 /// for shifts in the next 7 days and caches them in UserDefaults.
@@ -130,68 +130,120 @@ enum TransitService {
         return changed
     }
 
-    // MARK: - Directions API
+    // MARK: - Routes API
 
     private static func fetchPlan(shiftID: UUID, shiftStart: Date,
                                   homeStation: String, workStation: String,
                                   bufferMinutes: Int) async -> Plan? {
-        var components = URLComponents(
-            string: "https://maps.googleapis.com/maps/api/directions/json")!
-        components.queryItems = [
-            URLQueryItem(name: "origin", value: homeStation + " Station"),
-            URLQueryItem(name: "destination", value: workStation + " Station"),
-            URLQueryItem(name: "mode", value: "transit"),
-            URLQueryItem(name: "arrival_time",
-                         value: String(Int(shiftStart.timeIntervalSince1970))),
-            URLQueryItem(name: "language", value: "en"),
-            URLQueryItem(name: "region", value: "jp"),
-            URLQueryItem(name: "key", value: apiKey),
-        ]
-        guard let url = components.url else { return nil }
+        guard let url = URL(
+            string: "https://routes.googleapis.com/directions/v2:computeRoutes")
+        else { return nil }
+
+        let arrivalFormatter = ISO8601DateFormatter()
+        arrivalFormatter.formatOptions = [.withInternetDateTime]
+        let body = RoutesRequest(
+            origin: .init(address: homeStation + " Station"),
+            destination: .init(address: workStation + " Station"),
+            travelMode: "TRANSIT",
+            arrivalTime: arrivalFormatter.string(from: shiftStart),
+            languageCode: "en",
+            regionCode: "jp")
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
+        request.setValue(
+            "routes.legs.steps.travelMode,"
+                + "routes.legs.steps.staticDuration,"
+                + "routes.legs.steps.transitDetails",
+            forHTTPHeaderField: "X-Goog-FieldMask")
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            request.httpBody = try JSONEncoder().encode(body)
+            let (data, response) = try await URLSession.shared.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 return nil
             }
-            let decoded = try JSONDecoder().decode(DirectionsResponse.self,
-                                                   from: data)
-            guard decoded.status == "OK",
-                  let leg = decoded.routes.first?.legs.first,
-                  let arrival = leg.arrivalTime?.date
+            let decoded = try JSONDecoder().decode(RoutesResponse.self, from: data)
+            guard let steps = decoded.routes?.first?.legs?.first?.steps,
+                  !steps.isEmpty
             else { return nil }
 
             // First transit step = the train to catch; walking
-            // steps before it are the walk to the station.
-            var walkSeconds = 0
-            for step in leg.steps {
+            // steps before it are the walk to the station. Routes
+            // API legs have no start/end timestamps, so destination
+            // arrival is the last transit arrival plus any walking
+            // steps after it.
+            var walkSecondsBeforeFirstTrain = 0.0
+            var firstTrain: (departure: Date, line: String, station: String)?
+            var lastTransitArrival: Date?
+            var walkSecondsAfterLastTrain = 0.0
+
+            for step in steps {
                 if step.travelMode == "TRANSIT",
                    let details = step.transitDetails,
-                   let departure = details.departureTime?.date {
-                    let line = details.line?.shortName
-                        ?? details.line?.name
-                        ?? details.headsign
-                        ?? "train"
-                    let leaveBy = departure.addingTimeInterval(
-                        -Double(walkSeconds + bufferMinutes * 60))
-                    return Plan(
-                        shiftID: shiftID.uuidString,
-                        shiftStart: shiftStart,
-                        homeStation: homeStation,
-                        workStation: workStation,
-                        leaveBy: leaveBy,
-                        trainDeparture: departure,
-                        lineName: line,
-                        departureStation: details.departureStop?.name
-                            ?? homeStation,
-                        arrival: arrival,
-                        fetchedAt: Date())
+                   let stopDetails = details.stopDetails,
+                   let departure = parseTimestamp(stopDetails.departureTime),
+                   let stepArrival = parseTimestamp(stopDetails.arrivalTime) {
+                    if firstTrain == nil {
+                        let line = [details.transitLine?.nameShort,
+                                    details.transitLine?.name,
+                                    details.headsign]
+                            .compactMap { $0?.trimmingCharacters(
+                                in: .whitespacesAndNewlines) }
+                            .first { !$0.isEmpty } ?? "train"
+                        firstTrain = (
+                            departure: departure,
+                            line: line,
+                            station: stopDetails.departureStop?.name
+                                ?? homeStation)
+                    }
+                    lastTransitArrival = stepArrival
+                    walkSecondsAfterLastTrain = 0
+                } else if firstTrain == nil {
+                    walkSecondsBeforeFirstTrain += parseDuration(step.staticDuration)
+                } else if lastTransitArrival != nil {
+                    walkSecondsAfterLastTrain += parseDuration(step.staticDuration)
                 }
-                walkSeconds += step.duration?.value ?? 0
             }
-            return nil // walking-only route: fallback logic is fine
+
+            guard let firstTrain, let lastTransitArrival else {
+                return nil // walking-only route: fallback logic is fine
+            }
+            let leaveBy = firstTrain.departure.addingTimeInterval(
+                -(walkSecondsBeforeFirstTrain + Double(bufferMinutes * 60)))
+            return Plan(
+                shiftID: shiftID.uuidString,
+                shiftStart: shiftStart,
+                homeStation: homeStation,
+                workStation: workStation,
+                leaveBy: leaveBy,
+                trainDeparture: firstTrain.departure,
+                lineName: firstTrain.line,
+                departureStation: firstTrain.station,
+                arrival: lastTransitArrival.addingTimeInterval(
+                    walkSecondsAfterLastTrain),
+                fetchedAt: Date())
         } catch {
             return nil
         }
+    }
+
+    private static func parseTimestamp(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: value) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
+    }
+
+    /// Routes API durations are protobuf strings such as "180s"
+    /// or "3.5s".
+    private static func parseDuration(_ value: String?) -> Double {
+        guard let value, value.hasSuffix("s") else { return 0 }
+        return Double(value.dropLast()) ?? 0
     }
 
     static func hhmm(_ date: Date) -> String {
@@ -199,54 +251,42 @@ enum TransitService {
         return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
     }
 
-    // MARK: - Directions JSON (only the fields we use)
+    // MARK: - Routes API JSON (only the fields we use)
 
-    private struct DirectionsResponse: Decodable {
-        let status: String
-        let routes: [Route]
-        struct Route: Decodable { let legs: [Leg] }
-        struct Leg: Decodable {
-            let arrivalTime: TimeValue?
-            let steps: [Step]
-            enum CodingKeys: String, CodingKey {
-                case arrivalTime = "arrival_time"
-                case steps
-            }
-        }
+    private struct RoutesRequest: Encodable {
+        struct Waypoint: Encodable { let address: String }
+        let origin: Waypoint
+        let destination: Waypoint
+        let travelMode: String
+        let arrivalTime: String
+        let languageCode: String
+        let regionCode: String
+    }
+
+    private struct RoutesResponse: Decodable {
+        let routes: [Route]?
+        struct Route: Decodable { let legs: [Leg]? }
+        struct Leg: Decodable { let steps: [Step]? }
         struct Step: Decodable {
-            let travelMode: String
-            let duration: DurationValue?
+            let travelMode: String?
+            let staticDuration: String?
             let transitDetails: TransitDetails?
-            enum CodingKeys: String, CodingKey {
-                case travelMode = "travel_mode"
-                case duration
-                case transitDetails = "transit_details"
-            }
-        }
-        struct DurationValue: Decodable { let value: Int }
-        struct TimeValue: Decodable {
-            let value: Int
-            var date: Date { Date(timeIntervalSince1970: TimeInterval(value)) }
         }
         struct TransitDetails: Decodable {
-            let departureTime: TimeValue?
-            let departureStop: Stop?
+            let stopDetails: StopDetails?
             let headsign: String?
-            let line: Line?
-            enum CodingKeys: String, CodingKey {
-                case departureTime = "departure_time"
-                case departureStop = "departure_stop"
-                case headsign, line
-            }
+            let transitLine: TransitLine?
+        }
+        struct StopDetails: Decodable {
+            let arrivalStop: Stop?
+            let arrivalTime: String?
+            let departureStop: Stop?
+            let departureTime: String?
         }
         struct Stop: Decodable { let name: String? }
-        struct Line: Decodable {
+        struct TransitLine: Decodable {
             let name: String?
-            let shortName: String?
-            enum CodingKeys: String, CodingKey {
-                case name
-                case shortName = "short_name"
-            }
+            let nameShort: String?
         }
     }
 }
