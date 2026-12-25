@@ -61,7 +61,7 @@ struct SalaryView: View {
                 }
                 .padding(16)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(DS.pageBackground)
             .navigationTitle(L.t("Salary", "বেতন"))
             .animation(.spring(duration: 0.45), value: period)
             .animation(.spring(duration: 0.45), value: displayedMonth)
@@ -96,43 +96,38 @@ struct SalaryView: View {
         let ratio = goal > 0 ? displayedTotal / goal : 0
         return VStack(spacing: 14) {
             ZStack {
-                ProgressRing(progress: ratio, tint: .white, lineWidth: 12)
+                ProgressRing(progress: ratio, tint: theme.color, lineWidth: 12)
                     .frame(width: 150, height: 150)
                 VStack(spacing: 2) {
                     Text("\(Int((min(ratio, 9.99) * 100).rounded()))%")
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(DSFont.figure).tracking(-0.5).monospacedDigit()
                     Text(L.t("of goal", "লক্ষ্যের"))
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             }
             VStack(spacing: 2) {
                 Text(MoneyFormatter.string(displayedTotal, symbol: currencySymbol))
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(.white)
+                    .font(DSFont.title).tracking(-0.3)
+                    .foregroundStyle(.primary)
                 Text("Goal \(MoneyFormatter.string(goal, symbol: currencySymbol))\(period == .year ? " / year" : " / month")")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.secondary)
                 if displayedTotal >= goal, goal > 0 {
                     Label(L.t("Goal reached — great work!", "লক্ষ্য পূরণ — দারুণ!"), systemImage: "party.popper.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                 } else if goal > 0 {
                     Text("\(MoneyFormatter.string(goal - displayedTotal, symbol: currencySymbol)) to go")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
         .frame(maxWidth: .infinity)
         .padding(20)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(LinearGradient(colors: theme.gradient,
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .shadow(color: theme.color.opacity(0.35), radius: 14, y: 6)
-        )
+        .glassSurface(cornerRadius: 24)
     }
 
     private var splitCard: some View {
@@ -190,7 +185,7 @@ struct SalaryView: View {
                         Text("+" + MoneyFormatter.string(
                             monthBonuses.reduce(0) { $0 + $1.amount }, symbol: currencySymbol))
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
