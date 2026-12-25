@@ -19,8 +19,12 @@ struct RecurringShiftView: View {
     @State private var endMinute = 0
     @State private var breakMinutes = 0
     @State private var label: ShiftLabel = .none
+    @State private var didCreate = false
 
     private let weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    /// Hard cap so a huge date range can't create thousands of shifts.
+    static let maxGeneratedShifts = 366
 
     private var generatedDays: [Date] {
         let cal = Calendar.current
@@ -30,6 +34,7 @@ struct RecurringShiftView: View {
         while cursor <= last {
             if weekdays.contains(cal.component(.weekday, from: cursor)) {
                 days.append(cursor)
+                if days.count >= Self.maxGeneratedShifts { break }
             }
             guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
             cursor = next
@@ -54,7 +59,7 @@ struct RecurringShiftView: View {
                     RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    RefSaveButton(title: L.t("Create", "বানাও"), isEnabled: !days.isEmpty) {
+                    RefSaveButton(title: L.t("Create", "বানাও"), isEnabled: !days.isEmpty && !didCreate) {
                         create(days: days)
                     }
                 }
@@ -65,8 +70,10 @@ struct RecurringShiftView: View {
     }
 
     private func create(days: [Date]) {
+        guard !didCreate else { return }
+        didCreate = true
         let cal = Calendar.current
-        for day in days {
+        for day in days.prefix(Self.maxGeneratedShifts) {
             let start = cal.date(bySettingHour: startHour, minute: startMinute, second: 0, of: day) ?? day
             var end = cal.date(bySettingHour: endHour, minute: endMinute, second: 0, of: day) ?? day
             if end <= start { end = cal.date(byAdding: .day, value: 1, to: end) ?? end }
@@ -133,7 +140,9 @@ struct RecurringShiftView: View {
     @ViewBuilder
     private func summarySection(count: Int) -> some View {
         Section {
-            Text("Will create \(count) shifts.")
+            Text(count >= RecurringShiftView.maxGeneratedShifts
+                 ? "Will create \(count) shifts (maximum)."
+                 : "Will create \(count) shifts.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -153,6 +162,7 @@ struct BonusEditorView: View {
     @State private var title = "Bonus"
     @State private var amountText = ""
     @State private var workplace: Workplace?
+    @State private var didSave = false
 
     init(initialDate: Date) {
         self.initialDate = initialDate
@@ -196,7 +206,9 @@ struct BonusEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     RefSaveButton(title: L.t("Save", "সেভ করো"),
-                                  isEnabled: (Double(amountText) ?? 0) != 0) {
+                                  isEnabled: (Double(amountText) ?? 0) != 0 && !didSave) {
+                        guard !didSave else { return }
+                        didSave = true
                         let entry = BonusEntry(
                             date: date,
                             amount: Double(amountText) ?? 0,
@@ -224,6 +236,7 @@ struct DayEntryEditorView: View {
     @State private var start: Date
     @State private var end: Date
     @State private var colorHex = "#8FA6B8"
+    @State private var didSave = false
 
     init(kind: DayEntryKind, initialDate: Date) {
         self.kind = kind
@@ -263,7 +276,9 @@ struct DayEntryEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     RefSaveButton(title: L.t("Save", "সেভ করো"),
-                                  isEnabled: !title.trimmingCharacters(in: .whitespaces).isEmpty) {
+                                  isEnabled: !title.trimmingCharacters(in: .whitespaces).isEmpty && !didSave) {
+                        guard !didSave else { return }
+                        didSave = true
                         let cal = Calendar.current
                         func onDay(_ time: Date) -> Date {
                             cal.date(bySettingHour: cal.component(.hour, from: time),
@@ -297,6 +312,8 @@ struct QuickAddView: View {
 
     let day: Date
     @State private var savingFavoriteFrom: Shift?
+    @State private var didAdd = false
+    @State private var savedFavoriteFromIDs: Set<UUID> = []
 
     /// Distinct recent patterns (workplace + times), newest first.
     private var recentPatterns: [Shift] {
@@ -320,6 +337,7 @@ struct QuickAddView: View {
                 favoritesSection.refRows()
                 recentSection(patterns).refRows()
             }
+            .disabled(didAdd)
             .refPage()
             .presentationBackground(DS.pageBackground)
             .navigationTitle(L.t("Quick Add", "ঝটপট যোগ"))
@@ -345,6 +363,8 @@ struct QuickAddView: View {
     }
 
     private func copy(_ shift: Shift) {
+        guard !didAdd else { return }
+        didAdd = true
         let cal = Calendar.current
         let start = cal.date(bySettingHour: cal.component(.hour, from: shift.start),
                              minute: cal.component(.minute, from: shift.start),
@@ -370,6 +390,8 @@ struct QuickAddView: View {
             }
             ForEach(favorites) { favorite in
                 Button {
+                    guard !didAdd else { return }
+                    didAdd = true
                     modelContext.insert(favorite.makeShift(on: day))
                     dismiss()
                 } label: {
@@ -429,6 +451,8 @@ struct QuickAddView: View {
     }
 
     private func saveFavorite(from shift: Shift) {
+        guard !savedFavoriteFromIDs.contains(shift.id) else { return }
+        savedFavoriteFromIDs.insert(shift.id)
         let cal = Calendar.current
         let favorite = FavoriteShift(
             name: "\(shift.displayName) \(shift.start.timeText)",

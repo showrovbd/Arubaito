@@ -133,6 +133,7 @@ struct WorkplaceEditorView: View {
     @State private var newRateDate = Date()
     @State private var newDeductionName = ""
     @State private var newDeductionAmount = ""
+    @State private var didSave = false
 
     init(workplace: Workplace? = nil, onCreate: ((Workplace) -> Void)? = nil) {
         existing = workplace
@@ -187,7 +188,7 @@ struct WorkplaceEditorView: View {
                     RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    RefSaveButton(title: L.t("Save", "সেভ করো"), isEnabled: isValid) { save() }
+                    RefSaveButton(title: L.t("Save", "সেভ করো"), isEnabled: isValid && !didSave) { save() }
                 }
             }
             .presentationBackground(DS.pageBackground)
@@ -228,9 +229,9 @@ struct WorkplaceEditorView: View {
                     .labelsHidden()
                 Button(L.t("Add", "যোগ করো")) {
                     guard let value = Double(newRateAmount), value > 0 else { return }
+                    newRateAmount = ""
                     let rate = WageRate(amount: value, effectiveFrom: newRateDate, workplace: place)
                     modelContext.insert(rate)
-                    newRateAmount = ""
                 }
                 .disabled((Double(newRateAmount) ?? 0) <= 0)
             }
@@ -421,10 +422,11 @@ struct WorkplaceEditorView: View {
                 Button(L.t("Add", "যোগ করো")) {
                     guard let value = Double(newDeductionAmount), value > 0,
                           !newDeductionName.isEmpty else { return }
-                    let deduction = Deduction(name: newDeductionName, amount: value, workplace: place)
-                    modelContext.insert(deduction)
+                    let deductionName = newDeductionName
                     newDeductionName = ""
                     newDeductionAmount = ""
+                    let deduction = Deduction(name: deductionName, amount: value, workplace: place)
+                    modelContext.insert(deduction)
                 }
                 .disabled((Double(newDeductionAmount) ?? 0) <= 0 || newDeductionName.isEmpty)
             }
@@ -475,6 +477,8 @@ struct WorkplaceEditorView: View {
     }
 
     private func save() {
+        guard !didSave else { return }
+        didSave = true
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let place: Workplace
         if let existing {

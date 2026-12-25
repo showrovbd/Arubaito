@@ -17,6 +17,7 @@ struct OnboardingView: View {
     @State private var workplaceName = ""
     @State private var wageText = "1200"
     @State private var colorHex = Workplace.palette[6]
+    @State private var didFinish = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -241,6 +242,8 @@ struct OnboardingView: View {
     }
 
     private func finish(createWorkplace: Bool) {
+        guard !didFinish else { return }
+        didFinish = true
         if createWorkplace {
             let name = workplaceName.trimmingCharacters(in: .whitespaces)
             if !name.isEmpty {

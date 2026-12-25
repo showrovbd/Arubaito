@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// Root view with a custom floating pill tab bar (reference look):
 /// white/translucent glass capsule, yellow pill on the selected tab.
@@ -11,6 +12,8 @@ import SwiftUI
 ///   to fetch every shift/workplace at launch). Rescheduling happens in
 ///   Settings when the toggles change.
 struct ContentView: View {
+    @Environment(\.modelContext) private var modelContext
+    @AppStorage(SettingsKey.duplicateCleanupVersion) private var duplicateCleanupVersion = 0
     @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @AppStorage(SettingsKey.onboardingDone) private var onboardingDone = false
     @AppStorage(SettingsKey.language) private var language = "en"
@@ -51,6 +54,7 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             tabBar
         }
+        .task { runDuplicateCleanupIfNeeded() }
         .id(language)
         .tint(AppTheme.current(themeRaw).tintColor)
         .fullScreenCover(isPresented: Binding(
@@ -58,6 +62,19 @@ struct ContentView: View {
             set: { if !$0 { onboardingDone = true } }
         )) {
             OnboardingView()
+        }
+    }
+
+    /// One-time cleanup (v1): removes exact-duplicate shifts created
+    /// by repeated Save taps in earlier builds. Runs once per install;
+    /// the Menu > Tools button can re-run it manually any time.
+    private func runDuplicateCleanupIfNeeded() {
+        guard duplicateCleanupVersion < 1 else { return }
+        do {
+            try ShiftDuplicateCleanup.removeDuplicates(in: modelContext)
+            duplicateCleanupVersion = 1
+        } catch {
+            // Leave the version unset so it retries on next launch.
         }
     }
 

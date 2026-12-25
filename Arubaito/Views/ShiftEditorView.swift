@@ -32,6 +32,7 @@ struct ShiftEditorView: View {
     @State private var showingNewWorkplace = false
     @State private var showingDeleteConfirm = false
     @State private var savedFavorite = false
+    @State private var didSave = false
 
     init(shift: Shift) {
         existing = shift
@@ -129,7 +130,7 @@ struct ShiftEditorView: View {
                     RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    RefSaveButton(title: L.t("Save", "সেভ করো")) { save() }
+                    RefSaveButton(title: L.t("Save", "সেভ করো"), isEnabled: !didSave) { save() }
                 }
             }
             .sheet(isPresented: $showingNewWorkplace) {
@@ -339,16 +340,21 @@ struct ShiftEditorView: View {
     }
 
     private func saveFavorite() {
+        guard !savedFavorite else { return }
+        savedFavorite = true
         let name = "\(workplace?.name ?? (spotName.isEmpty ? "Shift" : spotName)) \(String(format: "%02d:%02d", startHour, startMinute))"
         let favorite = FavoriteShift(
             name: name, startHour: startHour, startMinute: startMinute,
             endHour: endHour, endMinute: endMinute,
             breakMinutes: breakMinutes, label: label, workplace: workplace)
         modelContext.insert(favorite)
-        savedFavorite = true
     }
 
     private func save() {
+        // One-shot: repeated taps (e.g. while the UI hangs) must not
+        // insert a new shift per tap.
+        guard !didSave else { return }
+        didSave = true
         let shift: Shift
         if let existing {
             shift = existing

@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct SettingsView: View {
+    @Environment(\.modelContext) private var modelContext
     @Query(sort: \Shift.start) private var shifts: [Shift]
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
     @Query(sort: \BonusEntry.date) private var bonuses: [BonusEntry]
@@ -27,6 +28,8 @@ struct SettingsView: View {
     @State private var showingOnboarding = false
     @State private var showingFavorites = false
     @State private var showingRecurring = false
+    @State private var showingDuplicateConfirm = false
+    @State private var duplicateResult: String?
 
     var body: some View {
         NavigationStack {
@@ -55,6 +58,21 @@ struct SettingsView: View {
             }
             .fullScreenCover(isPresented: $showingOnboarding) {
                 OnboardingView()
+            }
+            .confirmationDialog(
+                L.t("Remove duplicate shifts?", "একই শিফটের কপি মুছবে?"),
+                isPresented: $showingDuplicateConfirm, titleVisibility: .visible
+            ) {
+                Button(L.t("Remove duplicates", "কপিগুলো মুছো"), role: .destructive) {
+                    let removed = (try? ShiftDuplicateCleanup.removeDuplicates(in: modelContext)) ?? 0
+                    duplicateResult = L.t(
+                        "Removed \(removed) duplicate shift(s).",
+                        "\(removed)টা একই শিফটের কপি মোছা হয়েছে।")
+                }
+                Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
+            } message: {
+                Text(L.t("Exact copies (same time, workplace, label and memo) are deleted, keeping one of each.",
+                         "হুবহু একই শিফট (একই সময়, জায়গা, লেবেল, মেমো) মুছে একটা করে রাখা হবে।"))
             }
             .onAppear {
                 goalText = monthlyGoal > 0 ? String(Int(monthlyGoal)) : ""
@@ -248,6 +266,29 @@ struct SettingsView: View {
             ) {
                 Label(L.t("Export shifts as CSV", "CSV হিসেবে শিফট পাঠাও"), systemImage: "square.and.arrow.up")
             }
+            duplicateCleanupRow
+        }
+    }
+
+    /// Manual re-run of the duplicate cleanup, with live count.
+    @ViewBuilder
+    private var duplicateCleanupRow: some View {
+        let duplicateCount = ShiftDuplicateCleanup.duplicateCount(in: shifts)
+        Button(role: .destructive) {
+            showingDuplicateConfirm = true
+        } label: {
+            Label(
+                duplicateCount > 0
+                    ? L.t("Remove duplicate shifts (\(duplicateCount))",
+                          "একই শিফটের কপি মুছো (\(duplicateCount))")
+                    : L.t("Remove duplicate shifts", "একই শিফটের কপি মুছো"),
+                systemImage: "doc.on.doc")
+        }
+        .disabled(duplicateCount == 0)
+        if let duplicateResult {
+            Text(duplicateResult)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
