@@ -6,7 +6,7 @@ struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SettingsKey.onboardingDone) private var onboardingDone = false
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.indigo.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
     @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
     @AppStorage(SettingsKey.shiftReminders) private var shiftReminders = false
@@ -19,7 +19,20 @@ struct OnboardingView: View {
     @State private var colorHex = Workplace.palette[6]
 
     var body: some View {
-        VStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(0..<5, id: \.self) { index in
+                    Capsule()
+                        .fill(index == page ? DS.accent : DS.accent.opacity(0.3))
+                        .frame(width: index == page ? 22 : 7, height: 7)
+                }
+                Text("\(page + 1) / 5")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 6)
+            }
+            .padding(.top, 18)
+
             TabView(selection: $page) {
                 welcomePage.tag(0)
                 themePage.tag(1)
@@ -27,39 +40,44 @@ struct OnboardingView: View {
                 basicsPage.tag(3)
                 workplacePage.tag(4)
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
+            .tabViewStyle(.page(indexDisplayMode: .never))
 
-            HStack {
+            VStack(spacing: 12) {
                 if page < 4 {
-                    Button(L.t("Skip", "বাদ দাও")) { finish(createWorkplace: false) }
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L.t("Next", "পরের")) {
-                        withAnimation { page += 1 }
+                    RefPrimaryButton(title: L.t("Next", "পরের")) {
+                        withAnimation(.easeInOut(duration: 0.25)) { page += 1 }
                     }
-                    .fontWeight(.semibold)
-                } else {
-                    Button(L.t("Skip for now", "এখন বাদ দাও")) { finish(createWorkplace: false) }
+                    Button(L.t("Skip", "বাদ দাও")) { finish(createWorkplace: false) }
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L.t("Start", "শুরু করো")) { finish(createWorkplace: true) }
-                        .fontWeight(.bold)
+                } else {
+                    RefPrimaryButton(title: L.t("Start", "শুরু করো")) {
+                        finish(createWorkplace: true)
+                    }
+                    Button(L.t("Skip for now", "এখন বাদ দাও")) { finish(createWorkplace: false) }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
         }
         .background(DS.pageBackground)
+        .tint(.primary)
     }
 
     private func pageLayout(icon: String, title: String, subtitle: String,
                             @ViewBuilder content: () -> some View) -> some View {
         ScrollView {
             VStack(spacing: 18) {
-                Image(systemName: icon)
-                    .font(.system(size: 54))
-                    .foregroundStyle(AppTheme.current(themeRaw).color)
-                    .padding(.top, 40)
+                ZStack {
+                    Circle().fill(DS.accent.opacity(0.22))
+                        .frame(width: 96, height: 96)
+                    Image(systemName: icon)
+                        .font(.system(size: 42, weight: .semibold))
+                        .foregroundStyle(DS.accent)
+                }
+                .padding(.top, 28)
                 Text(title).font(DSFont.largeTitle).tracking(-0.5).multilineTextAlignment(.center)
                 Text(subtitle)
                     .font(.subheadline)
@@ -74,7 +92,19 @@ struct OnboardingView: View {
     private var welcomePage: some View {
         pageLayout(icon: "calendar.badge.clock", title: L.t("Welcome to Arubaito", "আরুবাইতোতে স্বাগতম"),
                    subtitle: "Track your part-time shifts, calculate pay with Japan's night/overtime/holiday premiums, and stay inside your student work-hour limit. No ads, no subscription — everything stays on your phone.") {
-            EmptyView()
+            Card {
+                VStack(alignment: .leading, spacing: 16) {
+                    featureRow(icon: "calendar.badge.clock",
+                               title: L.t("Shift management", "শিফট ব্যবস্থাপনা"),
+                               subtitle: L.t("See every shift on the calendar", "ক্যালেন্ডারে সব শিফট দেখো"))
+                    featureRow(icon: "yensign.circle.fill",
+                               title: L.t("Pay calculation", "বেতনের হিসাব"),
+                               subtitle: L.t("Night, overtime and holiday premiums included", "রাত, ওভারটাইম আর ছুটির বাড়তি হারসহ"))
+                    featureRow(icon: "bolt.fill",
+                               title: L.t("Quick add", "ঝটপট যোগ"),
+                               subtitle: L.t("Favorites and recent shifts in one tap", "পছন্দ আর আগের শিফট এক ট্যাপে"))
+                }
+            }
         }
     }
 
@@ -90,7 +120,7 @@ struct OnboardingView: View {
                                     if themeRaw == theme.rawValue {
                                         Image(systemName: "checkmark")
                                             .font(.headline.weight(.bold))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(theme == .sunshine ? .black : .white)
                                     }
                                 }
                             Text(theme.title).font(.caption)
@@ -112,13 +142,17 @@ struct OnboardingView: View {
                             Text(mode.title)
                             Spacer()
                             if displayModeRaw == mode.rawValue {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(AppTheme.current(themeRaw).color)
+                                ZStack {
+                                    Circle().fill(DS.accent).frame(width: 24, height: 24)
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.black)
+                                }
                             }
                         }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 14)
-                            .fill(Color(.secondarySystemGroupedBackground)))
+                        .padding(16)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(DS.cardBackground))
                     }
                     .buttonStyle(.plain)
                 }
@@ -135,8 +169,8 @@ struct OnboardingView: View {
                 Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices)
             }
             .padding(16)
-            .background(RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(DS.cardBackground))
             .onChange(of: shiftReminders) { _, on in
                 if on { NotificationManager.requestAuthorization() }
             }
@@ -151,35 +185,58 @@ struct OnboardingView: View {
                    subtitle: "Optional — you can add more later, with pay type, closing day and payday settings.") {
             VStack(spacing: 14) {
                 TextField("Name (e.g. FamilyMart)", text: $workplaceName)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Capsule().fill(DS.pageBackground))
                 HStack {
                     Text(L.t("Hourly wage", "ঘণ্টার বেতন"))
                     Spacer()
-                    Text(currencySymbol).foregroundStyle(.secondary)
-                    TextField("1200", text: $wageText)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 90)
+                    HStack(spacing: 4) {
+                        Text(currencySymbol).foregroundStyle(.secondary)
+                        TextField("1200", text: $wageText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 74)
+                    }
+                    .refValuePill()
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
-                    ForEach(Workplace.palette, id: \.self) { hex in
-                        Button { colorHex = hex } label: {
-                            ZStack {
-                                Circle().fill(Color(hex: hex)).frame(width: 38, height: 38)
-                                if colorHex == hex {
-                                    Image(systemName: "checkmark")
-                                        .font(.headline.weight(.bold))
-                                        .foregroundStyle(.white)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(Workplace.palette, id: \.self) { hex in
+                            Button { colorHex = hex } label: {
+                                ZStack {
+                                    Circle().fill(Color(hex: hex)).frame(width: 38, height: 38)
+                                    if colorHex == hex {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                    }
                                 }
                             }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 2)
                 }
             }
             .padding(16)
-            .background(RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(DS.cardBackground))
+        }
+    }
+
+    private func featureRow(icon: String, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(DS.accent.opacity(0.22)).frame(width: 44, height: 44)
+                Image(systemName: icon)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.bold))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
         }
     }
 

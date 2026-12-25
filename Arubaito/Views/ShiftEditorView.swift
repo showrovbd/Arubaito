@@ -113,23 +113,23 @@ struct ShiftEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                workplaceSection
-                scheduleSection
-                payAdjustmentsSection
-                memoSection
-                previewSection
-                favoriteSection
-                deleteSection
+                workplaceSection.refRows()
+                scheduleSection.refRows()
+                payAdjustmentsSection.refRows()
+                memoSection.refRows()
+                previewSection.refRows()
+                favoriteSection.refRows()
+                deleteSection.refRows()
             }
+            .refPage()
             .navigationTitle(existing == nil ? "Add Shift" : L.t("Edit Shift", "শিফট বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
+                    RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.t("Save", "সেভ করো")) { save() }
-                        .fontWeight(.semibold)
+                    RefSaveButton(title: L.t("Save", "সেভ করো")) { save() }
                 }
             }
             .sheet(isPresented: $showingNewWorkplace) {
@@ -144,6 +144,7 @@ struct ShiftEditorView: View {
                 }
                 Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
             }
+            .presentationBackground(DS.pageBackground)
             .onAppear {
                 if workplace == nil, existing == nil, !spotBaitoEnabled {
                     workplace = workplaces.first
@@ -156,11 +157,14 @@ struct ShiftEditorView: View {
         HStack {
             Text(title)
             Spacer()
-            Text(currencySymbol).foregroundStyle(.secondary)
-            TextField("0", text: text)
-                .keyboardType(signed ? .numbersAndPunctuation : .numberPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 100)
+            HStack(spacing: 4) {
+                Text(currencySymbol).foregroundStyle(.secondary)
+                TextField("0", text: text)
+                    .keyboardType(signed ? .numbersAndPunctuation : .numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 84)
+            }
+            .refValuePill()
         }
     }
 
@@ -245,20 +249,23 @@ struct ShiftEditorView: View {
         }
     }
 
-    @ViewBuilder
     private var previewSection: some View {
-        Section {
+        let pay = previewPay
+        let hours = paidHours
+        return Section {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L.t("Paid time", "বেতনের সময়")).font(.caption).foregroundStyle(.secondary)
-                    Text(MoneyFormatter.hours(paidHours)).font(.headline)
+                    Text(MoneyFormatter.hours(hours)).font(.headline)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
-                    Text(MoneyFormatter.string(previewPay, symbol: currencySymbol))
+                    Text(MoneyFormatter.string(pay, symbol: currencySymbol))
                         .font(DSFont.heading).monospacedDigit()
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .background(Capsule().fill(DS.accent))
                 }
             }
             if let workplace, workplace.payType == .monthly, !manualPayEnabled {
@@ -282,7 +289,13 @@ struct ShiftEditorView: View {
             } label: {
                 Label(savedFavorite ? L.t("Saved to favorites", "পছন্দে সেভ হয়েছে") : L.t("Save as favorite shift", "পছন্দের শিফট হিসেবে সেভ করো"),
                       systemImage: savedFavorite ? "star.fill" : "star")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(DS.accent.opacity(savedFavorite ? 0.45 : 1)))
             }
+            .buttonStyle(.plain)
             .disabled(savedFavorite)
         }
     }
@@ -304,6 +317,7 @@ struct ShiftEditorView: View {
         HStack {
             Text(title)
             Spacer()
+            HStack(spacing: 2) {
             TextField("17", value: hour, format: .number)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
@@ -319,6 +333,8 @@ struct ShiftEditorView: View {
                 .onChange(of: minute.wrappedValue) { _, value in
                     minute.wrappedValue = min(59, max(0, value))
                 }
+            }
+            .refValuePill()
         }
     }
 
@@ -353,5 +369,154 @@ struct ShiftEditorView: View {
         shift.spotName = spotName
         shift.spotAmount = Double(spotAmountText) ?? 0
         dismiss()
+    }
+}
+
+// MARK: - Reference-style helpers (shared by the non-calendar views)
+
+extension View {
+    /// Lavender-gray page/sheet background behind a Form/List.
+    func refPage() -> some View {
+        scrollContentBackground(.hidden)
+            .background(DS.pageBackground)
+            .tint(.primary)
+    }
+
+    /// Flat white rows for a Form/List section.
+    func refRows() -> some View {
+        listRowBackground(DS.cardBackground)
+            .listRowSeparatorTint(DS.hairline)
+    }
+
+    /// Light gray value capsule (label-left / value-pill-right rows).
+    func refValuePill() -> some View {
+        padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(DS.pageBackground))
+    }
+}
+
+/// X in a white circle, top-left of sheets.
+struct RefCloseButton: View {
+    var label: String = "Cancel"
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.primary)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(DS.cardBackground))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Save/Create in a white pill, top-right of sheets.
+struct RefSaveButton: View {
+    let title: String
+    var isEnabled: Bool = true
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(DS.cardBackground))
+                .opacity(isEnabled ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+    }
+}
+
+/// Yellow pill primary button, black bold text.
+struct RefPrimaryButton: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .background(Capsule().fill(DS.accent))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Small gray section label above a white card.
+struct RefSectionLabel: View {
+    let title: String
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 4)
+    }
+}
+
+/// Pale-yellow circle icon + bold title + gray subtitle + optional yellow CTA.
+struct RefEmptyState: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    var ctaTitle: String? = nil
+    var ctaAction: (() -> Void)? = nil
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().fill(DS.accent.opacity(0.22))
+                    .frame(width: 84, height: 84)
+                Image(systemName: icon)
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(DS.accent)
+            }
+            Text(title).font(.headline.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let ctaTitle, let ctaAction {
+                Button(action: ctaAction) {
+                    Text(ctaTitle)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(DS.accent))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .padding(.horizontal, 16)
+    }
+}
+
+/// Lightweight progress bar: no GeometryReader, just a scaled capsule.
+struct RefProgressBar: View {
+    let fraction: Double
+    var tint: Color = DS.accent
+    var track: Color = DS.pageBackground
+    var body: some View {
+        Capsule()
+            .fill(track)
+            .frame(height: 12)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(tint)
+                    .scaleEffect(x: min(max(fraction, 0), 1), anchor: .leading)
+            }
+            .clipShape(Capsule())
     }
 }

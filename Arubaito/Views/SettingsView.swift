@@ -11,7 +11,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.studentGuardEnabled) private var studentGuardEnabled = true
     @AppStorage(SettingsKey.weeklyLimitHours) private var weeklyLimitHours = 28.0
     @AppStorage(SettingsKey.breakModeEnabled) private var breakModeEnabled = false
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.indigo.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
     @AppStorage(SettingsKey.monthlyGoal) private var monthlyGoal = 100000.0
     @AppStorage(SettingsKey.shiftReminders) private var shiftReminders = false
@@ -31,26 +31,27 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                workSection
-                languageSection
-                themeSection
-                calendarSection
-                goalSection
-                inputSection
-                notificationsSection
-                visaSection
-                toolsSection
-                aboutSection
+                workSection.refRows()
+                languageSection.refRows()
+                themeSection.refRows()
+                calendarSection.refRows()
+                goalSection.refRows()
+                inputSection.refRows()
+                notificationsSection.refRows()
+                visaSection.refRows()
+                toolsSection.refRows()
+                aboutSection.refRows()
             }
+            .refPage()
             .navigationTitle(L.t("Menu", "মেনু"))
             .sheet(isPresented: $showingCalculator) {
-                CalculatorView()
+                CalculatorView().presentationBackground(DS.pageBackground)
             }
             .sheet(isPresented: $showingFavorites) {
-                QuickAddView(day: Date())
+                QuickAddView(day: Date()).presentationBackground(DS.pageBackground)
             }
             .sheet(isPresented: $showingRecurring) {
-                RecurringShiftView()
+                RecurringShiftView().presentationBackground(DS.pageBackground)
             }
             .fullScreenCover(isPresented: $showingOnboarding) {
                 OnboardingView()
@@ -131,7 +132,7 @@ struct SettingsView: View {
                             if themeRaw == theme.rawValue {
                                 Image(systemName: "checkmark")
                                     .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(theme == .sunshine ? .black : .white)
                             }
                         }
                     }
@@ -172,12 +173,15 @@ struct SettingsView: View {
             HStack {
                 Text(L.t("Monthly income goal", "মাসের আয়ের লক্ষ্য"))
                 Spacer()
-                Text(currencySymbol).foregroundStyle(.secondary)
-                TextField("100000", text: $goalText)
-                    .keyboardType(.numberPad)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 100)
-                    .onSubmit { saveGoal() }
+                HStack(spacing: 4) {
+                    Text(currencySymbol).foregroundStyle(.secondary)
+                    TextField("100000", text: $goalText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 84)
+                        .onSubmit { saveGoal() }
+                }
+                .refValuePill()
             }
             if monthlyGoal > 0 {
                 Text("Current goal: \(MoneyFormatter.string(monthlyGoal, symbol: currencySymbol)) / month")

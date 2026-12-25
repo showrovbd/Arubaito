@@ -10,25 +10,51 @@ struct ShiftListView: View {
     @State private var editingShift: Shift?
     @State private var search = ""
 
-    private var filtered: [Shift] {
-        guard !search.isEmpty else { return allShifts }
-        return allShifts.filter {
-            $0.displayName.localizedCaseInsensitiveContains(search)
-                || $0.memo.localizedCaseInsensitiveContains(search)
-        }
+    private struct RowData: Identifiable {
+        let id: UUID
+        let shift: Shift
+        let pay: Double
+        let hours: Double
     }
 
-    private var grouped: [(month: Date, shifts: [Shift])] {
+    private struct MonthGroup: Identifiable {
+        let id: Date
+        let month: Date
+        let rows: [RowData]
+        let total: Double
+    }
+
+    /// One pass: filter, bucket by month, read each shift's pay/hours
+    /// once (previously `filtered` + `grouped` re-ran per access and the
+    /// section header re-summed `shift.pay` over rows already rendered).
+    private func makeGroups() -> [MonthGroup] {
         let cal = Calendar.current
-        let dict = Dictionary(grouping: filtered) { cal.startOfMonth(for: $0.start) }
-        return dict.keys.sorted(by: >).map { (month: $0, shifts: dict[$0] ?? []) }
+        var buckets: [Date: [RowData]] = [:]
+        var totals: [Date: Double] = [:]
+        for shift in allShifts {
+            if !search.isEmpty
+                && !shift.displayName.localizedCaseInsensitiveContains(search)
+                && !shift.memo.localizedCaseInsensitiveContains(search) {
+                continue
+            }
+            let month = cal.startOfMonth(for: shift.start)
+            let pay = shift.pay
+            buckets[month, default: []].append(
+                RowData(id: shift.id, shift: shift, pay: pay, hours: shift.paidHours))
+            totals[month, default: 0] += pay
+        }
+        return buckets.keys.sorted(by: >).map {
+            MonthGroup(id: $0, month: $0, rows: buckets[$0] ?? [], total: totals[$0] ?? 0)
+        }
     }
 
     var body: some View {
-        List {
-            emptyState
-            monthSections
+        let groups = makeGroups()
+        return List {
+            emptyState(isEmpty: groups.isEmpty)
+            monthSections(groups)
         }
+        .refPage()
         .searchable(text: $search, prompt: "Search workplace or memo")
         .navigationTitle(L.t("Shift List", "শিফটের তালিকা"))
         .sheet(item: $editingShift) { shift in
@@ -37,20 +63,23 @@ struct ShiftListView: View {
     }
 
     @ViewBuilder
-    private var emptyState: some View {
-    if filtered.isEmpty {
-        ContentUnavailableView(
-            L.t("No shifts", "শিফট নেই"),
-            systemImage: "calendar.badge.clock",
-            description: Text("Shifts you add will appear here."))
-    }
+    private func emptyState(isEmpty: Bool) -> some View {
+        if isEmpty {
+            RefEmptyState(
+                icon: "calendar.badge.clock",
+                title: L.t("No shifts", "শিফট নেই"),
+                subtitle: "Shifts you add will appear here.")
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 
     @ViewBuilder
-    private var monthSections: some View {
-    ForEach(grouped, id: \.month) { group in
+    private func monthSections(_ groups: [MonthGroup]) -> some View {
+    ForEach(groups) { group in
         Section {
-            ForEach(group.shifts) { shift in
+            ForEach(group.rows) { row in
+                let shift = row.shift
                 Button { editingShift = shift } label: {
                     HStack(spacing: 10) {
                         RoundedRectangle(cornerRadius: 3)
@@ -65,15 +94,17 @@ struct ShiftListView: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(MoneyFormatter.string(shift.pay, symbol: currencySymbol))
+                            Text(MoneyFormatter.string(row.pay, symbol: currencySymbol))
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.primary)
-                            Text(MoneyFormatter.hours(shift.paidHours))
+                            Text(MoneyFormatter.hours(row.hours))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
                 .buttonStyle(.plain)
+                .listRowBackground(DS.cardBackground)
+                .listRowSeparatorTint(DS.hairline)
                 .swipeActions {
                     Button(role: .destructive) {
                         modelContext.delete(shift)
@@ -84,8 +115,7 @@ struct ShiftListView: View {
             HStack {
                 Text(group.month.formatted(.dateTime.year().month(.wide)))
                 Spacer()
-                Text(MoneyFormatter.string(
-                    group.shifts.reduce(0) { $0 + $1.pay }, symbol: currencySymbol))
+                Text(MoneyFormatter.string(group.total, symbol: currencySymbol))
             }
         }
     }
@@ -102,19 +132,61 @@ struct HoursSummaryView: View {
 
     private var calendar: Calendar { .current }
 
-    private var months: [Date] {
-        let starts = Set(allShifts.map { calendar.startOfMonth(for: $0.start) })
-        return starts.sorted(by: >)
+    private struct PlaceHours: Identifiable {
+        let id: UUID
+        let place: Workplace
+        let hours: Double
+    }
+
+    private struct MonthHours: Identifiable {
+        let id: Date
+        let month: Date
+        let count: Int
+        let hours: Double
+        let places: [PlaceHours]
+    }
+
+    private struct HoursData {
+        let weekHours: Double
+        let months: [MonthHours]
+    }
+
+    /// One pass over the shifts (previously every month section
+    /// re-filtered all shifts, then re-filtered per workplace).
+    private func makeData() -> HoursData {
+        let cal = calendar
+        let week = cal.dateInterval(of: .weekOfYear, for: Date())
+        var weekHours = 0.0
+        var counts: [Date: Int] = [:]
+        var monthHours: [Date: Double] = [:]
+        var placeHours: [Date: [UUID: Double]] = [:]
+        for shift in allShifts {
+            let hours = shift.paidHours
+            if let week, week.contains(shift.start) { weekHours += hours }
+            let month = cal.startOfMonth(for: shift.start)
+            counts[month, default: 0] += 1
+            monthHours[month, default: 0] += hours
+            if let id = shift.workplace?.id {
+                placeHours[month, default: [:]][id, default: 0] += hours
+            }
+        }
+        let months = counts.keys.sorted(by: >).map { month in
+            MonthHours(
+                id: month, month: month,
+                count: counts[month] ?? 0,
+                hours: monthHours[month] ?? 0,
+                places: workplaces.compactMap { place in
+                    guard let hours = placeHours[month]?[place.id] else { return nil }
+                    return PlaceHours(id: place.id, place: place, hours: hours)
+                })
+        }
+        return HoursData(weekHours: weekHours, months: months)
     }
 
     @ViewBuilder
-    private var thisWeekSection: some View {
-    Section {
-        let limit = breakModeEnabled ? 40.0 : weeklyLimitHours
-        if let interval = calendar.dateInterval(of: .weekOfYear, for: Date()) {
-            let weekHours = allShifts
-                .filter { interval.contains($0.start) }
-                .reduce(0) { $0 + $1.paidHours }
+    private func thisWeekSection(_ data: HoursData) -> some View {
+        Section {
+            let limit = breakModeEnabled ? 40.0 : weeklyLimitHours
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L.t("This week", "এই সপ্তাহ")).font(.subheadline.weight(.semibold))
@@ -122,59 +194,60 @@ struct HoursSummaryView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(MoneyFormatter.hours(weekHours))
+                Text(MoneyFormatter.hours(data.weekHours))
                     .font(.headline.weight(.bold))
-                    .foregroundStyle(weekHours > limit ? .red : .primary)
+                    .foregroundStyle(data.weekHours > limit ? DS.danger : .primary)
+                    .refValuePill()
             }
         }
-    }
+        .refRows()
     }
 
     @ViewBuilder
-    private var monthSections: some View {
-    ForEach(months, id: \.self) { month in
-        let shifts = allShifts.filter {
-            calendar.isDate($0.start, equalTo: month, toGranularity: .month)
-        }
-        Section(month.formatted(.dateTime.year().month(.wide))) {
-            HStack {
-                Text(L.t("Total", "মোট"))
-                Spacer()
-                Text("\(shifts.count) shifts · \(MoneyFormatter.hours(shifts.reduce(0) { $0 + $1.paidHours }))")
-                    .fontWeight(.semibold)
-            }
-            ForEach(workplaces) { place in
-                let placeShifts = shifts.filter { $0.workplace?.id == place.id }
-                if !placeShifts.isEmpty {
+    private func monthSections(_ data: HoursData) -> some View {
+        ForEach(data.months) { month in
+            Section(month.month.formatted(.dateTime.year().month(.wide))) {
+                HStack {
+                    Text(L.t("Total", "মোট"))
+                    Spacer()
+                    Text("\(month.count) shifts · \(MoneyFormatter.hours(month.hours))")
+                        .fontWeight(.semibold)
+                        .refValuePill()
+                }
+                ForEach(month.places) { entry in
                     HStack(spacing: 8) {
-                        Circle().fill(place.color).frame(width: 10, height: 10)
-                        Text(place.name)
+                        Circle().fill(entry.place.color).frame(width: 10, height: 10)
+                        Text(entry.place.name)
                         Spacer()
-                        Text(MoneyFormatter.hours(placeShifts.reduce(0) { $0 + $1.paidHours }))
+                        Text(MoneyFormatter.hours(entry.hours))
                             .foregroundStyle(.secondary)
                     }
                 }
             }
+            .refRows()
         }
-    }
     }
 
     @ViewBuilder
-    private var emptyState: some View {
-    if months.isEmpty {
-        ContentUnavailableView(
-            L.t("No hours yet", "এখনো ঘণ্টা নেই"),
-            systemImage: "clock",
-            description: Text("Add shifts to see your hours summary."))
-    }
+    private func emptyState(isEmpty: Bool) -> some View {
+        if isEmpty {
+            RefEmptyState(
+                icon: "clock",
+                title: L.t("No hours yet", "এখনো ঘণ্টা নেই"),
+                subtitle: "Add shifts to see your hours summary.")
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 
     var body: some View {
-        List {
-            thisWeekSection
-            monthSections
-            emptyState
+        let data = makeData()
+        return List {
+            thisWeekSection(data)
+            monthSections(data)
+            emptyState(isEmpty: data.months.isEmpty)
         }
+        .refPage()
         .navigationTitle(L.t("Work Hours", "কাজের ঘণ্টা"))
     }
 }
@@ -231,26 +304,25 @@ struct CalculatorView: View {
             }
             .padding(16)
             .background(DS.pageBackground)
+            .presentationBackground(DS.pageBackground)
             .navigationTitle(L.t("Calculator", "ক্যালকুলেটর"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.t("Done", "হয়ে গেছে")) { dismiss() }
+                    RefSaveButton(title: L.t("Done", "হয়ে গেছে")) { dismiss() }
                 }
             }
         }
     }
 
     private func keyColor(_ key: String) -> Color {
-        if key == "=" { return .accentColor }
-        if ["÷", "×", "−", "+"].contains(key) { return Color.accentColor.opacity(0.18) }
-        if ["C", "±", "%", "⌫"].contains(key) { return Color(.tertiarySystemFill) }
-        return Color(.secondarySystemGroupedBackground)
+        if key == "=" { return DS.accent }
+        if ["÷", "×", "−", "+"].contains(key) { return DS.accent.opacity(0.28) }
+        return DS.cardBackground
     }
 
     private func keyForeground(_ key: String) -> Color {
-        if key == "=" { return .white }
-        if ["÷", "×", "−", "+"].contains(key) { return .accentColor }
+        if key == "=" { return .black }
         return .primary
     }
 

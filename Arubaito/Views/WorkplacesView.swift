@@ -11,11 +11,17 @@ struct WorkplacesView: View {
     var body: some View {
             Group {
                 if workplaces.isEmpty {
-                    ContentUnavailableView(
-                        L.t("No workplaces yet", "এখনো কোনো কাজের জায়গা নেই"),
-                        systemImage: "building.2",
-                        description: Text("Add the places you work — convenience store, restaurant, warehouse — with hourly, daily or monthly pay.")
-                    )
+                    ScrollView {
+                        RefEmptyState(
+                            icon: "building.2",
+                            title: L.t("No workplaces yet", "এখনো কোনো কাজের জায়গা নেই"),
+                            subtitle: "Add the places you work — convenience store, restaurant, warehouse — with hourly, daily or monthly pay.",
+                            ctaTitle: L.t("Add workplace", "কাজের জায়গা যোগ করো")) {
+                            adding = true
+                        }
+                        .padding(.top, 120)
+                    }
+                    .background(DS.pageBackground)
                 } else {
                     ScrollView {
                         VStack(spacing: 12) {
@@ -42,16 +48,21 @@ struct WorkplacesView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: {
-                        Image(systemName: "plus.circle.fill").font(.title3)
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(DS.cardBackground))
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(L.t("Add workplace", "কাজের জায়গা যোগ করো"))
                 }
             }
             .sheet(isPresented: $adding) {
-                WorkplaceEditorView()
+                WorkplaceEditorView().presentationBackground(DS.pageBackground)
             }
             .sheet(item: $editing) { place in
-                WorkplaceEditorView(workplace: place)
+                WorkplaceEditorView(workplace: place).presentationBackground(DS.pageBackground)
             }
     }
 
@@ -62,7 +73,7 @@ struct WorkplacesView: View {
         return Card {
             HStack(spacing: 14) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    Circle()
                         .fill(place.color.opacity(0.85))
                         .frame(width: 52, height: 52)
                     Image(systemName: "briefcase.fill")
@@ -80,7 +91,7 @@ struct WorkplacesView: View {
                     Label("Next payday \(next.payday.formatted(.dateTime.month(.abbreviated).day()))",
                           systemImage: "banknote")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -159,27 +170,27 @@ struct WorkplaceEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                basicSection
-                payScheduleSection
-                transportSection
-                premiumsSection
-                calculationSection
-                historySections
-                colourSection
-                deleteSection
+                basicSection.refRows()
+                payScheduleSection.refRows()
+                transportSection.refRows()
+                premiumsSection.refRows()
+                calculationSection.refRows()
+                historySections.refRows()
+                colourSection.refRows()
+                deleteSection.refRows()
             }
+            .refPage()
             .navigationTitle(existing == nil ? L.t("New Workplace", "নতুন কাজের জায়গা") : L.t("Edit Workplace", "কাজের জায়গা বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
+                    RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.t("Save", "সেভ করো")) { save() }
-                        .fontWeight(.semibold)
-                        .disabled(!isValid)
+                    RefSaveButton(title: L.t("Save", "সেভ করো"), isEnabled: isValid) { save() }
                 }
             }
+            .presentationBackground(DS.pageBackground)
             .confirmationDialog("Delete this workplace?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
                 Button(L.t("Delete", "মুছো"), role: .destructive) {
                     if let existing { modelContext.delete(existing) }
@@ -233,7 +244,14 @@ struct WorkplaceEditorView: View {
     @ViewBuilder
     private var basicSection: some View {
         Section(L.t("Workplace", "কাজের জায়গা")) {
-            TextField("Name (e.g. FamilyMart)", text: $name)
+            HStack {
+                Text(L.t("Workplace", "কাজের জায়গা"))
+                Spacer()
+                TextField("Name (e.g. FamilyMart)", text: $name)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 190)
+                    .refValuePill()
+            }
             Picker(L.t("Pay type", "বেতনের ধরন"), selection: $payType) {
                 ForEach(PayType.allCases) { type in
                     Text(type.title).tag(type)
@@ -329,27 +347,30 @@ struct WorkplaceEditorView: View {
     @ViewBuilder
     private var colourSection: some View {
         Section(L.t("Colour", "রঙ")) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
-                ForEach(Workplace.palette, id: \.self) { hex in
-                    Button {
-                        colorHex = hex
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(Color(hex: hex))
-                                .frame(width: 40, height: 40)
-                            if colorHex == hex {
-                                Image(systemName: "checkmark")
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(Workplace.palette, id: \.self) { hex in
+                        Button {
+                            colorHex = hex
+                            Haptics.selection()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(Color(hex: hex))
+                                    .frame(width: 38, height: 38)
+                                if colorHex == hex {
+                                    Image(systemName: "checkmark")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
                             }
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Colour \(hex)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Colour \(hex)")
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
             ColorPicker(L.t("Custom colour", "নিজের রঙ"), selection: Binding(
                 get: { Color(hex: colorHex) },
                 set: { colorHex = $0.hexString }
@@ -427,11 +448,14 @@ struct WorkplaceEditorView: View {
         HStack {
             Text(title)
             Spacer()
-            Text(currencySymbol).foregroundStyle(.secondary)
-            TextField("0", text: text)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 100)
+            HStack(spacing: 4) {
+                Text(currencySymbol).foregroundStyle(.secondary)
+                TextField("0", text: text)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 84)
+            }
+            .refValuePill()
         }
     }
 
@@ -439,11 +463,14 @@ struct WorkplaceEditorView: View {
         HStack {
             Text(title).foregroundStyle(.secondary)
             Spacer()
-            TextField("25", text: text)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 60)
-            Text("%").foregroundStyle(.secondary)
+            HStack(spacing: 2) {
+                TextField("25", text: text)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 44)
+                Text("%").foregroundStyle(.secondary)
+            }
+            .refValuePill()
         }
     }
 

@@ -38,32 +38,35 @@ struct RecurringShiftView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let days = generatedDays
+        return NavigationStack {
             Form {
-                workplaceSection
-                repeatSection
-                timeSection
-                summarySection
+                workplaceSection.refRows()
+                repeatSection.refRows()
+                timeSection.refRows()
+                summarySection(count: days.count).refRows()
             }
+            .refPage()
             .navigationTitle(L.t("Recurring Shift", "নিয়মিত শিফট"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
+                    RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.t("Create", "বানাও")) { create() }
-                        .fontWeight(.semibold)
-                        .disabled(generatedDays.isEmpty)
+                    RefSaveButton(title: L.t("Create", "বানাও"), isEnabled: !days.isEmpty) {
+                        create(days: days)
+                    }
                 }
             }
+            .presentationBackground(DS.pageBackground)
             .onAppear { if workplace == nil { workplace = workplaces.first } }
         }
     }
 
-    private func create() {
+    private func create(days: [Date]) {
         let cal = Calendar.current
-        for day in generatedDays {
+        for day in days {
             let start = cal.date(bySettingHour: startHour, minute: startMinute, second: 0, of: day) ?? day
             var end = cal.date(bySettingHour: endHour, minute: endMinute, second: 0, of: day) ?? day
             if end <= start { end = cal.date(byAdding: .day, value: 1, to: end) ?? end }
@@ -106,9 +109,9 @@ struct RecurringShiftView: View {
                             .padding(.vertical, 8)
                             .background(Capsule().fill(
                                 weekdays.contains(day)
-                                    ? Color.accentColor
-                                    : Color(.tertiarySystemFill)))
-                            .foregroundStyle(weekdays.contains(day) ? .white : .primary)
+                                    ? DS.accent
+                                    : DS.pageBackground))
+                            .foregroundStyle(weekdays.contains(day) ? .black : .primary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -128,9 +131,9 @@ struct RecurringShiftView: View {
     }
 
     @ViewBuilder
-    private var summarySection: some View {
+    private func summarySection(count: Int) -> some View {
         Section {
-            Text("Will create \(generatedDays.count) shifts.")
+            Text("Will create \(count) shifts.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -164,11 +167,14 @@ struct BonusEditorView: View {
                     HStack {
                         Text(L.t("Amount", "টাকা"))
                         Spacer()
-                        Text(currencySymbol).foregroundStyle(.secondary)
-                        TextField("0", text: $amountText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 110)
+                        HStack(spacing: 4) {
+                            Text(currencySymbol).foregroundStyle(.secondary)
+                            TextField("0", text: $amountText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 94)
+                        }
+                        .refValuePill()
                     }
                     DatePicker(L.t("Date", "তারিখ"), selection: $date, displayedComponents: .date)
                     Picker(L.t("Workplace", "কাজের জায়গা"), selection: $workplace) {
@@ -178,15 +184,19 @@ struct BonusEditorView: View {
                         }
                     }
                 }
+                .refRows()
             }
+            .refPage()
+            .presentationBackground(DS.pageBackground)
             .navigationTitle(L.t("Add Bonus", "বোনাস যোগ করো"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
+                    RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.t("Save", "সেভ করো")) {
+                    RefSaveButton(title: L.t("Save", "সেভ করো"),
+                                  isEnabled: (Double(amountText) ?? 0) != 0) {
                         let entry = BonusEntry(
                             date: date,
                             amount: Double(amountText) ?? 0,
@@ -195,8 +205,6 @@ struct BonusEditorView: View {
                         modelContext.insert(entry)
                         dismiss()
                     }
-                    .fontWeight(.semibold)
-                    .disabled((Double(amountText) ?? 0) == 0)
                 }
             }
         }
@@ -243,15 +251,19 @@ struct DayEntryEditorView: View {
                         ))
                     }
                 }
+                .refRows()
             }
+            .refPage()
+            .presentationBackground(DS.pageBackground)
             .navigationTitle(kind == .plan ? L.t("Add Plan", "প্ল্যান যোগ করো") : L.t("Add Memo", "মেমো যোগ করো"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
+                    RefCloseButton(label: L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L.t("Save", "সেভ করো")) {
+                    RefSaveButton(title: L.t("Save", "সেভ করো"),
+                                  isEnabled: !title.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let cal = Calendar.current
                         func onDay(_ time: Date) -> Date {
                             cal.date(bySettingHour: cal.component(.hour, from: time),
@@ -268,8 +280,6 @@ struct DayEntryEditorView: View {
                         modelContext.insert(entry)
                         dismiss()
                     }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
@@ -304,16 +314,19 @@ struct QuickAddView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let patterns = recentPatterns
+        return NavigationStack {
             List {
-                favoritesSection
-                recentSection
+                favoritesSection.refRows()
+                recentSection(patterns).refRows()
             }
+            .refPage()
+            .presentationBackground(DS.pageBackground)
             .navigationTitle(L.t("Quick Add", "ঝটপট যোগ"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.t("Close", "বন্ধ করো")) { dismiss() }
+                    RefCloseButton(label: L.t("Close", "বন্ধ করো")) { dismiss() }
                 }
             }
             .alert(L.t("Save as favorite", "পছন্দে সেভ করো"), isPresented: Binding(
@@ -361,14 +374,18 @@ struct QuickAddView: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "star.fill").foregroundStyle(.secondary)
+                        Image(systemName: "star.fill").foregroundStyle(DS.accent)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(favorite.name).font(.subheadline.weight(.semibold))
                             Text("\(favorite.workplace?.name ?? "No workplace") · \(favorite.timeText)")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                        Image(systemName: "plus")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(DS.accent))
                     }
                 }
                 .buttonStyle(.plain)
@@ -382,9 +399,9 @@ struct QuickAddView: View {
     }
 
     @ViewBuilder
-    private var recentSection: some View {
+    private func recentSection(_ patterns: [Shift]) -> some View {
         Section("Recent shifts — tap to copy to \(day.dayText)") {
-            ForEach(recentPatterns) { shift in
+            ForEach(patterns) { shift in
                 HStack(spacing: 10) {
                     Button {
                         copy(shift)
@@ -436,6 +453,7 @@ struct TimeRow: View {
         HStack {
             Text(title)
             Spacer()
+            HStack(spacing: 2) {
             Picker("\(title) hour", selection: $hour) {
                 ForEach(0..<24, id: \.self) { h in
                     Text(String(format: "%02d", h)).tag(h)
@@ -451,6 +469,8 @@ struct TimeRow: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
+            }
+            .refValuePill()
         }
     }
 }

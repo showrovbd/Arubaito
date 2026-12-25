@@ -15,6 +15,8 @@ enum DSFont {
 
 /// Liquid Glass surface: real `.glassEffect` on iOS 26 (when built with
 /// Xcode 26+), translucent material fallback on earlier systems.
+/// Reserve for floating chrome only (tab bar, + button, headers) —
+/// glass on every card was the main scroll/launch perf cost.
 struct GlassSurface: ViewModifier {
     var cornerRadius: CGFloat = 20
     @ViewBuilder
@@ -36,19 +38,10 @@ struct GlassSurface: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(.ultraThinMaterial)
             )
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color.white.opacity(0.35))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.white.opacity(0.5), lineWidth: 0.75)
-            )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(DS.hairline, lineWidth: 0.5)
             )
-            .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
     }
 }
 
@@ -58,15 +51,111 @@ extension View {
     }
 }
 
-/// Light glass card used across the app.
+/// Flat white card used across the app (reference look): solid fill,
+/// hairline border, NO glass and NO shadow — cheap to render in lists
+/// and scroll views, unlike the previous glassEffect + shadow per card.
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassSurface(cornerRadius: 20)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(DS.cardBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(DS.hairline, lineWidth: 0.5)
+            )
     }
+}
+
+/// Primary action: yellow pill, black bold label (reference look).
+struct PrimaryPillButton: View {
+    let title: String
+    var icon: String? = nil
+    var fullWidth: Bool = false
+    var isEnabled: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.impact()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.bold))
+                }
+                Text(title)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(DS.accentInk)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 13)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .background(Capsule().fill(DS.accent))
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.45)
+        .disabled(!isEnabled)
+    }
+}
+
+/// Empty state: pale-yellow circle icon, title, subtitle, optional
+/// yellow pill action.
+struct EmptyStateView: View {
+    let icon: String
+    let title: String
+    var subtitle: String? = nil
+    var buttonTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().fill(DS.todayFill)
+                Image(systemName: icon)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(DS.accentDark)
+            }
+            .frame(width: 64, height: 64)
+            Text(title)
+                .font(DSFont.section)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            if let buttonTitle, let action {
+                PrimaryPillButton(title: buttonTitle, action: action)
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .padding(.horizontal, 16)
+    }
+}
+
+/// White pill background for text fields / pickers on lavender sheets.
+struct PillField: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(DS.cardBackground))
+            .overlay(Capsule().stroke(DS.hairline, lineWidth: 0.5))
+    }
+}
+
+extension View {
+    func pillField() -> some View { modifier(PillField()) }
 }
 
 /// Small stat block: icon, value, label.
@@ -107,7 +196,7 @@ struct ProgressRing: View {
                 .trim(from: 0, to: min(progress, 1))
                 .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.spring(duration: 0.6), value: progress)
+                .animation(.easeOut(duration: 0.25), value: progress)
         }
     }
 }
@@ -136,16 +225,25 @@ extension Date {
     }
 }
 
-/// Light haptic feedback for key interactions.
+/// Light haptic feedback for key interactions. Generators are reused
+/// and prepared — creating one per tap adds latency and can drop the
+/// feedback entirely.
 enum Haptics {
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+    private static let impactGenerator = UIImpactFeedbackGenerator(style: .light)
+
     static func selection() {
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.prepare()
+        selectionGenerator.selectionChanged()
     }
     static func success() {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.success)
     }
     static func impact() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        impactGenerator.prepare()
+        impactGenerator.impactOccurred()
     }
 }
 
