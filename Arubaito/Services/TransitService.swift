@@ -15,7 +15,9 @@ import Foundation
 enum TransitService {
 
     static let apiKeyKey = "settings.googleMapsAPIKey"
-    private static let cacheKey = "settings.transitCache.v1"
+    // v2: plans gained the route polyline for the map card; bumping
+    // the key refetches plans once instead of showing map-less ones.
+    private static let cacheKey = "settings.transitCache.v2"
 
     static var apiKey: String {
         (UserDefaults.standard.string(forKey: apiKeyKey) ?? "")
@@ -41,6 +43,10 @@ enum TransitService {
         var departureStation: String
         var arrival: Date
         var fetchedAt: Date
+        /// Google-encoded route polyline for the map card, when the
+        /// Routes API returned one. Optional so older cached plans
+        /// still decode.
+        var encodedPolyline: String? = nil
 
         /// "Leave by 16:12 — catch 16:24 Yamanote Line from Ikebukuro"
         var summary: String {
@@ -142,8 +148,8 @@ enum TransitService {
         let arrivalFormatter = ISO8601DateFormatter()
         arrivalFormatter.formatOptions = [.withInternetDateTime]
         let body = RoutesRequest(
-            origin: .init(address: homeStation + " Station"),
-            destination: .init(address: workStation + " Station"),
+            origin: .init(address: Self.stationAddress(homeStation)),
+            destination: .init(address: Self.stationAddress(workStation)),
             travelMode: "TRANSIT",
             arrivalTime: arrivalFormatter.string(from: shiftStart),
             languageCode: "en",
@@ -156,7 +162,8 @@ enum TransitService {
         request.setValue(
             "routes.legs.steps.travelMode,"
                 + "routes.legs.steps.staticDuration,"
-                + "routes.legs.steps.transitDetails",
+                + "routes.legs.steps.transitDetails,"
+                + "routes.polyline.encodedPolyline",
             forHTTPHeaderField: "X-Goog-FieldMask")
         do {
             request.httpBody = try JSONEncoder().encode(body)
@@ -165,9 +172,11 @@ enum TransitService {
                 return nil
             }
             let decoded = try JSONDecoder().decode(RoutesResponse.self, from: data)
-            guard let steps = decoded.routes?.first?.legs?.first?.steps,
+            guard let route = decoded.routes?.first,
+                  let steps = route.legs?.first?.steps,
                   !steps.isEmpty
             else { return nil }
+            let encodedPolyline = route.polyline?.encodedPolyline
 
             // First transit step = the train to catch; walking
             // steps before it are the walk to the station. Routes
@@ -223,10 +232,23 @@ enum TransitService {
                 departureStation: firstTrain.station,
                 arrival: lastTransitArrival.addingTimeInterval(
                     walkSecondsAfterLastTrain),
-                fetchedAt: Date())
+                fetchedAt: Date(),
+                encodedPolyline: encodedPolyline)
         } catch {
             return nil
         }
+    }
+
+    /// Address for the Routes API. Autocomplete fills exact names
+    /// like "Hinodechō Station", so only append "Station" to bare
+    /// names typed by hand ("Hinodecho").
+    static func stationAddress(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower.contains("station") || trimmed.contains("駅") {
+            return trimmed
+        }
+        return trimmed + " Station"
     }
 
     private static func parseTimestamp(_ value: String?) -> Date? {
@@ -265,7 +287,11 @@ enum TransitService {
 
     private struct RoutesResponse: Decodable {
         let routes: [Route]?
-        struct Route: Decodable { let legs: [Leg]? }
+        struct Route: Decodable {
+            let legs: [Leg]?
+            let polyline: Polyline?
+        }
+        struct Polyline: Decodable { let encodedPolyline: String? }
         struct Leg: Decodable { let steps: [Step]? }
         struct Step: Decodable {
             let travelMode: String?
