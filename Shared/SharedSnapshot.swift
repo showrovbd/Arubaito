@@ -57,6 +57,11 @@ struct SharedSnapshot: Codable {
     /// Soft accent tint (chips / progress track).
     var themeAccentSoftHex: String? = nil
 
+    // MARK: v3 — real-time train (Google Maps Directions, optional)
+    /// e.g. "16:24 Yamanote Line from Ikebukuro" for today's shift.
+    var todayTrainText: String? = nil
+    var nextTrainText: String? = nil
+
     static let empty = SharedSnapshot(
         monthPay: 0, monthHours: 0, monthShiftCount: 0,
         currencySymbol: "¥", todayShiftText: nil, todayShiftColorHex: nil,
