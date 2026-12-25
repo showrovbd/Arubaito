@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// Calendar tab, modelled on the reference app: warm yellow gradient
+/// Calendar tab, modelled on the reference app: theme-colour gradient
 /// header, big white hairline-grid month card, lavender page below with
 /// the selected day's detail.
 ///
@@ -30,6 +30,9 @@ struct CalendarView: View {
     @AppStorage(SettingsKey.studentGuardEnabled) private var studentGuardEnabled = true
     @AppStorage(SettingsKey.weeklyLimitHours) private var weeklyLimitHours = 28.0
     @AppStorage(SettingsKey.breakModeEnabled) private var breakModeEnabled = false
+    // Observing the theme key re-renders this tab live when the
+    // picker changes it; the value also feeds DayCellModel so the
+    // equatable day cells repaint in the new palette.
     @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
     @AppStorage(SettingsKey.showWorkedSplit) private var showWorkedSplit = true
@@ -147,6 +150,7 @@ struct CalendarView: View {
                 }
             }
             return DayCellModel(
+                themeRaw: themeRaw,
                 day: day,
                 dayNumber: cal.component(.day, from: day),
                 weekday: cal.component(.weekday, from: day),
@@ -209,11 +213,12 @@ struct CalendarView: View {
             }
             .onChange(of: allShifts.count) { _, _ in
                 writeWidgetSnapshot(precomputed: nil)
+                ReminderManager.reschedule(shifts: allShifts, workplaces: workplaces)
             }
         }
     }
 
-    // MARK: - Yellow header + calendar card
+    // MARK: - Theme header + calendar card
 
     private func topSection(_ data: PreparedData) -> some View {
         VStack(spacing: 0) {
@@ -315,10 +320,10 @@ struct CalendarView: View {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 12, weight: .bold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(DS.onDeepFill)
             .padding(.horizontal, 12)
             .frame(height: 32)
-            .background(Capsule().fill(.black))
+            .background(Capsule().fill(DS.deepFill))
         }
         .accessibilityLabel(L.t("Calendar display", "ক্যালেন্ডার দেখানো"))
     }
@@ -469,7 +474,7 @@ struct CalendarView: View {
             if isToday {
                 Text(L.t("Today", "আজ"))
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(DS.accentInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(DS.accent))
@@ -665,7 +670,7 @@ struct CalendarView: View {
         }
     }
 
-    // MARK: - Add menu (black circle, reference top-right)
+    // MARK: - Add menu (deep-fill circle, reference top-right)
 
     private func addMenu(day: Date) -> some View {
         Menu {
@@ -690,58 +695,27 @@ struct CalendarView: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(DS.onDeepFill)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(.black))
+                .background(Circle().fill(DS.deepFill))
         }
         .accessibilityLabel(L.t("Add", "যোগ করো"))
     }
 
     // MARK: - Widget snapshot
 
-    /// Written on appear and on shift-count change only. Reuses the
-    /// precomputed month total when the displayed month is the current
-    /// month; otherwise computes the current month once.
+    /// Written on appear and on shift-count change only. Delegates to
+    /// `SnapshotRefresher` (shared with App Intents) so the structured
+    /// today/next/goal/week/theme fields stay in one code path; the
+    /// precomputed month total is no longer reused because the refresher
+    /// needs the current month, not necessarily the displayed one.
     private func writeWidgetSnapshot(precomputed: PreparedData?) {
-        let now = Date()
-        let cal = calendar
-        let todayShift = allShifts.first { cal.isDateInToday($0.start) }
-        let nextShift = allShifts.first { $0.start > now }
-        func text(for shift: Shift?) -> String? {
-            guard let shift else { return nil }
-            let name = shift.workplace?.name ?? "Shift"
-            return "\(name) · \(shift.start.dayText) \(shift.start.timeText)–\(shift.end.timeText)"
-        }
-        let monthPay: Double
-        let monthHours: Double
-        let monthShiftCount: Int
-        if let precomputed, cal.isDate(displayedMonth, equalTo: now, toGranularity: .month) {
-            monthPay = precomputed.monthPay
-            monthHours = precomputed.monthHours
-            monthShiftCount = precomputed.monthShiftCount
-        } else {
-            var hours = 0.0
-            var count = 0
-            for shift in allShifts where cal.isDate(shift.start, equalTo: now, toGranularity: .month) {
-                hours += shift.paidHours
-                count += 1
-            }
-            monthPay = PayEngine.monthTotal(month: now, shifts: allShifts,
-                                            workplaces: workplaces, bonuses: bonuses)
-            monthHours = hours
-            monthShiftCount = count
-        }
-        SharedStore.save(SharedSnapshot(
-            monthPay: monthPay,
-            monthHours: monthHours,
-            monthShiftCount: monthShiftCount,
+        _ = precomputed
+        SnapshotRefresher.refresh(
+            shifts: allShifts, workplaces: workplaces, bonuses: bonuses,
             currencySymbol: currencySymbol,
-            todayShiftText: text(for: todayShift),
-            todayShiftColorHex: todayShift?.workplace?.colorHex,
-            nextShiftText: text(for: nextShift),
-            nextShiftColorHex: nextShift?.workplace?.colorHex,
-            updatedAt: now
-        ))
+            weekLimitHours: effectiveLimit,
+            theme: AppTheme.current(themeRaw))
     }
 }
 
@@ -754,6 +728,7 @@ private struct DayChip: Identifiable, Equatable {
 }
 
 private struct DayCellModel: Equatable {
+    let themeRaw: String // palette version: theme change repaints cells
     let day: Date
     let dayNumber: Int
     let weekday: Int // 1 = Sunday ... 7 = Saturday
@@ -889,7 +864,7 @@ private struct CalendarEmptyState: View {
                     .frame(width: 76, height: 76)
                 Image(systemName: icon)
                     .font(.system(size: 32, weight: .regular))
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.accentDark)
             }
             Text(title)
                 .font(.system(size: 16, weight: .bold))
@@ -901,7 +876,7 @@ private struct CalendarEmptyState: View {
             Button(action: action) {
                 Text(ctaTitle)
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(DS.accentInk)
                     .padding(.horizontal, 28)
                     .frame(height: 46)
                     .background(Capsule().fill(DS.accent))

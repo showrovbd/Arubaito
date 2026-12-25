@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 
 /// Root view with a custom floating pill tab bar (reference look):
-/// white/translucent glass capsule, yellow pill on the selected tab.
+/// white/translucent glass capsule, theme-accent pill on the selected tab.
 ///
 /// Perf notes:
 /// - Tabs are lazy: a tab's view (and its @Query + computations) is only
@@ -14,9 +14,10 @@ import SwiftData
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(SettingsKey.duplicateCleanupVersion) private var duplicateCleanupVersion = 0
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
+    @ObservedObject private var themeStore = ThemeStore.shared
     @AppStorage(SettingsKey.onboardingDone) private var onboardingDone = false
     @AppStorage(SettingsKey.language) private var language = "en"
+    @ObservedObject private var deepLinkRouter = DeepLinkRouter.shared
 
     private enum Tab: Int, CaseIterable {
         case shift, salary, analytics, menu
@@ -42,6 +43,9 @@ struct ContentView: View {
 
     @State private var selected: Tab = .shift
     @State private var visited: Set<Tab> = [.shift]
+    // Deep-link presentations (widgets / Control Center / quick actions).
+    @State private var showingVoiceAdd = false
+    @State private var showingAddShift = false
 
     var body: some View {
         ZStack {
@@ -56,13 +60,52 @@ struct ContentView: View {
         }
         .task { runDuplicateCleanupIfNeeded() }
         .id(language)
-        .tint(AppTheme.current(themeRaw).tintColor)
+        .tint(themeStore.theme.tintColor)
+        // Always light surfaces, even in system dark mode.
+        .preferredColorScheme(.light)
         .fullScreenCover(isPresented: Binding(
             get: { !onboardingDone },
             set: { if !$0 { onboardingDone = true } }
         )) {
             OnboardingView()
         }
+        // arubaito://voice-add — straight into listening.
+        .sheet(isPresented: $showingVoiceAdd) {
+            VoiceAddView(autoStart: true)
+        }
+        // arubaito://add-shift — add editor for today. The editor only
+        // inserts on Save; presenting it creates no draft model object.
+        .sheet(isPresented: $showingAddShift) {
+            ShiftEditorView(initialDate: Date())
+        }
+        .onAppear { consumeDeepLink() }
+        .onChange(of: deepLinkRouter.pending) { _, _ in consumeDeepLink() }
+        .onChange(of: onboardingDone) { _, _ in consumeDeepLink() }
+    }
+
+    /// Routes a pending deep link. While onboarding is up the link stays
+    /// parked (a sheet under the cover would be lost) and is consumed
+    /// when onboarding finishes.
+    private func consumeDeepLink() {
+        guard onboardingDone, let link = deepLinkRouter.pending else { return }
+        _ = deepLinkRouter.consume()
+        switch link {
+        case .voiceAdd:
+            select(.shift)
+            showingVoiceAdd = true
+        case .addShift:
+            select(.shift)
+            showingAddShift = true
+        case .today:
+            select(.shift)
+        case .salary:
+            select(.salary)
+        }
+    }
+
+    private func select(_ tab: Tab) {
+        visited.insert(tab)
+        selected = tab
     }
 
     /// Duplicate cleanup (v2): earlier builds auto-inserted duplicate
@@ -77,6 +120,10 @@ struct ContentView: View {
         } catch {
             // Leave the version unset so it retries on next launch.
         }
+        // Keep work-day / leave-home / payday reminders in sync.
+        let shifts = (try? modelContext.fetch(FetchDescriptor<Shift>())) ?? []
+        let workplaces = (try? modelContext.fetch(FetchDescriptor<Workplace>())) ?? []
+        ReminderManager.reschedule(shifts: shifts, workplaces: workplaces)
     }
 
     /// Builds the tab only after its first visit; afterwards it stays in

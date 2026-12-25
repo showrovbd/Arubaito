@@ -16,6 +16,8 @@ struct SalaryView: View {
     @Query(sort: \BonusEntry.date) private var bonuses: [BonusEntry]
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
     @AppStorage(SettingsKey.monthlyGoal) private var monthlyGoal = 100000.0
+    // Observing the theme key re-renders this tab live when the
+    // picker changes it (DS tokens read the new palette).
     @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @AppStorage(SettingsKey.showWorkedSplit) private var showWorkedSplit = true
 
@@ -172,7 +174,7 @@ struct SalaryView: View {
                 .padding(16)
             }
             .background(DS.pageBackground)
-            .tint(.primary)
+            .tint(DS.tintColor)
             .navigationTitle(L.t("Salary", "বেতন"))
         }
     }

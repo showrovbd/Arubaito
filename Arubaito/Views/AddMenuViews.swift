@@ -118,7 +118,7 @@ struct RecurringShiftView: View {
                                 weekdays.contains(day)
                                     ? DS.accent
                                     : DS.pageBackground))
-                            .foregroundStyle(weekdays.contains(day) ? .black : .primary)
+                            .foregroundStyle(weekdays.contains(day) ? DS.accentInk : .primary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -253,7 +253,7 @@ struct DayEntryEditorView: View {
                     TextField(kind == .plan ? "e.g. School event" : "Note for this day", text: $title)
                     DatePicker(L.t("Date", "তারিখ"), selection: $date, displayedComponents: .date)
                     if kind == .plan {
-                        Toggle(L.t("Set time", "সময় দাও"), isOn: $hasTime)
+                        Toggle(L.t("Set time", "সময় দাও"), isOn: $hasTime).tint(DS.accent)
                         if hasTime {
                             DatePicker(L.t("Start", "শুরু করো"), selection: $start, displayedComponents: .hourAndMinute)
                             DatePicker(L.t("End", "শেষ"), selection: $end, displayedComponents: .hourAndMinute)
@@ -315,6 +315,16 @@ struct QuickAddView: View {
     @State private var didAdd = false
     @State private var savedFavoriteFromIDs: Set<UUID> = []
 
+    /// Voice / AI text quick-add presentation (mic = autoStart,
+    /// typed phrase = initialText parsed straight to confirm).
+    private struct VoiceSheetRequest: Identifiable {
+        let id = UUID()
+        let autoStart: Bool
+        let initialText: String
+    }
+    @State private var voiceSheet: VoiceSheetRequest?
+    @State private var quickText = ""
+
     /// Distinct recent patterns (workplace + times), newest first.
     private var recentPatterns: [Shift] {
         var seen = Set<String>()
@@ -334,6 +344,7 @@ struct QuickAddView: View {
         let patterns = recentPatterns
         return NavigationStack {
             List {
+                voiceTextSection.refRows()
                 favoritesSection.refRows()
                 recentSection(patterns).refRows()
             }
@@ -346,6 +357,11 @@ struct QuickAddView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     RefCloseButton(label: L.t("Close", "বন্ধ করো")) { dismiss() }
                 }
+            }
+            .sheet(item: $voiceSheet) { request in
+                VoiceAddView(autoStart: request.autoStart,
+                             initialText: request.initialText,
+                             initialDay: day)
             }
             .alert(L.t("Save as favorite", "পছন্দে সেভ করো"), isPresented: Binding(
                 get: { savingFavoriteFrom != nil },
@@ -380,6 +396,85 @@ struct QuickAddView: View {
         modelContext.insert(copy)
     }
 
+    /// Bangla voice button + AI text quick-add, both landing on the
+    /// editable confirm card in VoiceAddView. Phrases with no date
+    /// land on `day` (the day Quick Add was opened for).
+    @ViewBuilder
+    private var voiceTextSection: some View {
+        Section(L.t("Voice / AI quick add", "ভয়েস / AI ঝটপট যোগ")) {
+            Button {
+                voiceSheet = VoiceSheetRequest(autoStart: true, initialText: "")
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "mic.fill")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(DS.accentInk)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(DS.accent))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.t("Voice add", "ভয়েসে যোগ করো"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(L.t("Say it in Bangla: “কাল বিকাল ৫টা থেকে ১০টা”",
+                                 "বাংলায় বলো: “কাল বিকাল ৫টা থেকে ১০টা”"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 8) {
+                TextField(L.t("Type a shift… e.g. tomorrow 17-22",
+                              "শিফট লেখো… যেমন: কাল ৫টা থেকে ১০টা"),
+                          text: $quickText)
+                    .submitLabel(.done)
+                    .onSubmit { submitQuickText() }
+                Button {
+                    submitQuickText()
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(DS.accentInk)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(DS.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(quickText.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityLabel(L.t("Check shift", "শিফটটা দেখো"))
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(VoiceAddView.exampleChips, id: \.self) { chip in
+                        Button(chip) {
+                            quickText = chip
+                            voiceSheet = VoiceSheetRequest(autoStart: false,
+                                                           initialText: chip)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.accentDark)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(DS.accentPale))
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func submitQuickText() {
+        let trimmed = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        voiceSheet = VoiceSheetRequest(autoStart: false, initialText: trimmed)
+    }
+
     @ViewBuilder
     private var favoritesSection: some View {
         Section("Favorites — tap to add to \(day.dayText)") {
@@ -396,7 +491,7 @@ struct QuickAddView: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "star.fill").foregroundStyle(DS.accent)
+                        Image(systemName: "star.fill").foregroundStyle(DS.accentDark)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(favorite.name).font(.subheadline.weight(.semibold))
                             Text("\(favorite.workplace?.name ?? "No workplace") · \(favorite.timeText)")
@@ -405,7 +500,7 @@ struct QuickAddView: View {
                         Spacer()
                         Image(systemName: "plus")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(DS.accentInk)
                             .frame(width: 28, height: 28)
                             .background(Circle().fill(DS.accent))
                     }

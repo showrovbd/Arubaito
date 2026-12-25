@@ -232,7 +232,7 @@ struct ShiftEditorView: View {
                     .foregroundStyle(.secondary)
             }
             Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
-            Toggle("Paid leave (有給)", isOn: $isPaidLeave)
+            Toggle("Paid leave (有給)", isOn: $isPaidLeave).tint(DS.accent)
         }
     }
 
@@ -240,7 +240,7 @@ struct ShiftEditorView: View {
     private var payAdjustmentsSection: some View {
         Section(L.t("Pay adjustments", "বেতনের বাড়তি/কমতি")) {
             amountRow(title: L.t("Allowance / deduction (±)", "ভাতা / কাটা (±)"), text: $adjustmentText, signed: true)
-            Toggle(L.t("Manual pay override", "নিজে বেতন বসাও"), isOn: $manualPayEnabled)
+            Toggle(L.t("Manual pay override", "নিজে বেতন বসাও"), isOn: $manualPayEnabled).tint(DS.accent)
             if manualPayEnabled {
                 amountRow(title: L.t("Manual pay", "নিজে বসানো বেতন"), text: $manualPayText)
             }
@@ -268,7 +268,7 @@ struct ShiftEditorView: View {
                     Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
                     Text(MoneyFormatter.string(pay, symbol: currencySymbol))
                         .font(DSFont.heading).monospacedDigit()
-                        .foregroundStyle(.black)
+                        .foregroundStyle(DS.accentInk)
                         .padding(.horizontal, 12).padding(.vertical, 4)
                         .background(Capsule().fill(DS.accent))
                 }
@@ -295,7 +295,7 @@ struct ShiftEditorView: View {
                 Label(savedFavorite ? L.t("Saved to favorites", "পছন্দে সেভ হয়েছে") : L.t("Save as favorite shift", "পছন্দের শিফট হিসেবে সেভ করো"),
                       systemImage: savedFavorite ? "star.fill" : "star")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(DS.accentInk)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(Capsule().fill(DS.accent.opacity(savedFavorite ? 0.45 : 1)))
@@ -387,11 +387,16 @@ struct ShiftEditorView: View {
 // MARK: - Reference-style helpers (shared by the non-calendar views)
 
 extension View {
-    /// Lavender-gray page/sheet background behind a Form/List.
+    /// Theme-tinted page/sheet background behind a Form/List.
+    /// Forces light appearance so sheets/forms stay white-carded with
+    /// dark text even in system dark mode. Tint stays primary so form
+    /// row labels keep the reference look; toggles carry the theme
+    /// accent explicitly.
     func refPage() -> some View {
         scrollContentBackground(.hidden)
             .background(DS.pageBackground)
             .tint(.primary)
+            .preferredColorScheme(.light)
     }
 
     /// Flat white rows for a Form/List section.
@@ -445,7 +450,7 @@ struct RefSaveButton: View {
     }
 }
 
-/// Yellow pill primary button, black bold text.
+/// Theme-accent pill primary button, on-accent bold text.
 struct RefPrimaryButton: View {
     let title: String
     let action: () -> Void
@@ -453,7 +458,7 @@ struct RefPrimaryButton: View {
         Button(action: action) {
             Text(title)
                 .font(.headline.weight(.bold))
-                .foregroundStyle(.black)
+                .foregroundStyle(DS.accentInk)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .background(Capsule().fill(DS.accent))
@@ -474,7 +479,7 @@ struct RefSectionLabel: View {
     }
 }
 
-/// Pale-yellow circle icon + bold title + gray subtitle + optional yellow CTA.
+/// Soft-accent circle icon + bold title + gray subtitle + optional accent CTA.
 struct RefEmptyState: View {
     let icon: String
     let title: String
@@ -488,7 +493,7 @@ struct RefEmptyState: View {
                     .frame(width: 84, height: 84)
                 Image(systemName: icon)
                     .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.accentDark)
             }
             Text(title).font(.headline.weight(.bold))
                 .multilineTextAlignment(.center)
@@ -500,7 +505,7 @@ struct RefEmptyState: View {
                 Button(action: ctaAction) {
                     Text(ctaTitle)
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(DS.accentInk)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 12)
                         .background(Capsule().fill(DS.accent))

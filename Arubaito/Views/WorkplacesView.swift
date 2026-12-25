@@ -4,6 +4,7 @@ import SwiftData
 struct WorkplacesView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
+    @Query(sort: \Shift.start) private var shifts: [Shift]
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
     @State private var editing: Workplace?
     @State private var adding = false
@@ -33,6 +34,10 @@ struct WorkplacesView: View {
                                 .contextMenu {
                                     Button(role: .destructive) {
                                         modelContext.delete(place)
+                                        try? modelContext.save()
+                                        ReminderManager.reschedule(
+                                            shifts: shifts,
+                                            workplaces: workplaces.filter { $0.id != place.id })
                                     } label: {
                                         Label(L.t("Delete workplace", "কাজের জায়গা মুছো"), systemImage: "trash")
                                     }
@@ -105,6 +110,8 @@ struct WorkplacesView: View {
 struct WorkplaceEditorView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Query(sort: \Shift.start) private var shifts: [Shift]
+    @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
 
     private let existing: Workplace?
@@ -128,6 +135,9 @@ struct WorkplaceEditorView: View {
     @State private var holidayRateText: String
     @State private var calcUnit: Int
     @State private var rounding: SubYenRounding
+    @State private var workStation: String
+    @State private var travelText: String
+    @State private var bufferMinutes: Int
     @State private var showingDeleteConfirm = false
     @State private var newRateAmount = ""
     @State private var newRateDate = Date()
@@ -156,6 +166,11 @@ struct WorkplaceEditorView: View {
         _holidayRateText = State(initialValue: String(Int(((workplace?.holidayPremiumRate ?? 0.35) * 100).rounded())))
         _calcUnit = State(initialValue: workplace?.calcUnitMinutes ?? 1)
         _rounding = State(initialValue: workplace?.rounding ?? .round)
+        _workStation = State(initialValue: workplace?.workStation ?? "")
+        _travelText = State(initialValue: workplace.flatMap {
+            $0.travelMinutes > 0 ? String($0.travelMinutes) : nil
+        } ?? "")
+        _bufferMinutes = State(initialValue: workplace?.bufferMinutes ?? 10)
     }
 
     private static func text(_ value: Double?) -> String {
@@ -174,6 +189,7 @@ struct WorkplaceEditorView: View {
                 basicSection.refRows()
                 payScheduleSection.refRows()
                 transportSection.refRows()
+                commuteSection.refRows()
                 premiumsSection.refRows()
                 calculationSection.refRows()
                 historySections.refRows()
@@ -194,7 +210,13 @@ struct WorkplaceEditorView: View {
             .presentationBackground(DS.pageBackground)
             .confirmationDialog("Delete this workplace?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
                 Button(L.t("Delete", "মুছো"), role: .destructive) {
-                    if let existing { modelContext.delete(existing) }
+                    if let existing {
+                        modelContext.delete(existing)
+                        try? modelContext.save()
+                        ReminderManager.reschedule(
+                            shifts: shifts,
+                            workplaces: workplaces.filter { $0.id != existing.id })
+                    }
                     dismiss()
                 }
                 Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
@@ -302,18 +324,60 @@ struct WorkplaceEditorView: View {
         }
     }
 
+    /// Station-to-station commute for the leave-home alert. The home
+    /// station itself lives in Settings (Menu > Notifications).
+    @ViewBuilder
+    private var commuteSection: some View {
+        Section {
+            HStack {
+                Text(L.t("Work station", "কাজের স্টেশন"))
+                Spacer()
+                TextField("Station (e.g. Shinjuku)", text: $workStation)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 190)
+                    .refValuePill()
+            }
+            HStack {
+                Text(L.t("Travel time", "যাতায়াতের সময়"))
+                Spacer()
+                HStack(spacing: 4) {
+                    TextField("0", text: $travelText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 56)
+                    Text("min").foregroundStyle(.secondary)
+                }
+                .refValuePill()
+            }
+            Stepper(L.t("Buffer: \(bufferMinutes) min",
+                        "বাড়তি সময়: \(bufferMinutes) মিনিট"),
+                    value: $bufferMinutes, in: 0...60, step: 5)
+            if let travel = Int(travelText), travel > 0 {
+                Label(L.t("Leave home \(travel + bufferMinutes) min before the shift starts",
+                          "শিফট শুরুর \(travel + bufferMinutes) মিনিট আগে বের হতে হবে"),
+                      systemImage: "tram.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(L.t("Commute", "যাতায়াত"))
+        } footer: {
+            Text("Set your home station in Menu > Notifications and turn on the leave-home alert. You will be notified 10 minutes before you must leave; tapping the notification opens Google Maps transit directions.")
+        }
+    }
+
     @ViewBuilder
     private var premiumsSection: some View {
         Section(L.t("Premiums", "বাড়তি হার")) {
-            Toggle("Night +\(nightRateText)% (22:00–05:00)", isOn: $nightPremium)
+            Toggle("Night +\(nightRateText)% (22:00–05:00)", isOn: $nightPremium).tint(DS.accent)
             if nightPremium {
                 percentRow(title: "Night rate", text: $nightRateText)
             }
-            Toggle("Overtime +\(overtimeRateText)% (over 8h/day)", isOn: $overtimeEnabled)
+            Toggle("Overtime +\(overtimeRateText)% (over 8h/day)", isOn: $overtimeEnabled).tint(DS.accent)
             if overtimeEnabled {
                 percentRow(title: "Overtime rate", text: $overtimeRateText)
             }
-            Toggle("Holiday +\(holidayRateText)%", isOn: $holidayPremiumEnabled)
+            Toggle("Holiday +\(holidayRateText)%", isOn: $holidayPremiumEnabled).tint(DS.accent)
             if holidayPremiumEnabled {
                 percentRow(title: "Holiday rate", text: $holidayRateText)
             }
@@ -509,7 +573,16 @@ struct WorkplaceEditorView: View {
         place.holidayPremiumRate = (Double(holidayRateText) ?? 35) / 100
         place.calcUnitMinutes = calcUnit
         place.roundingRaw = rounding.rawValue
+        place.workStation = workStation.trimmingCharacters(in: .whitespaces)
+        place.travelMinutes = min(max(Int(travelText) ?? 0, 0), 600)
+        place.bufferMinutes = min(max(bufferMinutes, 0), 120)
+        try? modelContext.save()
         if existing == nil { onCreate?(place) }
+        // Commute/payday may have changed: rebuild reminders. A brand
+        // new workplace may not be in the @Query results yet.
+        let places = workplaces.contains { $0.id == place.id }
+            ? workplaces : workplaces + [place]
+        ReminderManager.reschedule(shifts: shifts, workplaces: places)
         dismiss()
     }
 }

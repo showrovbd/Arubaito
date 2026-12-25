@@ -12,11 +12,17 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.studentGuardEnabled) private var studentGuardEnabled = true
     @AppStorage(SettingsKey.weeklyLimitHours) private var weeklyLimitHours = 28.0
     @AppStorage(SettingsKey.breakModeEnabled) private var breakModeEnabled = false
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
+    @ObservedObject private var themeStore = ThemeStore.shared
     @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
     @AppStorage(SettingsKey.monthlyGoal) private var monthlyGoal = 100000.0
     @AppStorage(SettingsKey.shiftReminders) private var shiftReminders = false
     @AppStorage(SettingsKey.paydayNotices) private var paydayNotices = false
+    // Reminder keys live in ReminderManager (string literals there);
+    // values: "settings.homeStation" / "settings.workDayReminder" /
+    // "settings.leaveHomeAlert".
+    @AppStorage(ReminderManager.homeStationKey) private var homeStation = ""
+    @AppStorage(ReminderManager.workDayReminderKey) private var workDayReminder = false
+    @AppStorage(ReminderManager.leaveHomeAlertKey) private var leaveHomeAlert = false
     @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
     @AppStorage(SettingsKey.spotBaitoEnabled) private var spotBaitoEnabled = true
     @AppStorage(SettingsKey.showWorkedSplit) private var showWorkedSplit = true
@@ -30,6 +36,7 @@ struct SettingsView: View {
     @State private var showingRecurring = false
     @State private var showingDuplicateConfirm = false
     @State private var duplicateResult: String?
+    @State private var homeStationRescheduleTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -141,24 +148,33 @@ struct SettingsView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
                 ForEach(AppTheme.allCases) { theme in
                     Button {
-                        themeRaw = theme.rawValue
+                        themeStore.select(theme)
                         Haptics.selection()
                     } label: {
                         ZStack {
-                            Circle().fill(theme.color)
+                            Circle().fill(theme.accent)
                                 .frame(width: 40, height: 40)
-                            if themeRaw == theme.rawValue {
+                            if themeStore.theme == theme {
                                 Image(systemName: "checkmark")
                                     .font(.headline.weight(.bold))
-                                    .foregroundStyle(theme == .sunshine ? .black : .white)
+                                    .foregroundStyle(theme.onAccent)
                             }
                         }
+                        .overlay(
+                            Circle().stroke(
+                                themeStore.theme == theme ? DS.accentDark : DS.hairline,
+                                lineWidth: themeStore.theme == theme ? 2 : 0.5)
+                            .frame(width: 46, height: 46)
+                        )
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(theme.title)
                 }
             }
             .padding(.vertical, 4)
+            Text(themeStore.theme.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -174,7 +190,7 @@ struct SettingsView: View {
                     Text(mode.title).tag(mode.rawValue)
                 }
             }
-            Toggle(L.t("Show worked / scheduled split", "করা/ঠিক করা কাজ আলাদা দেখাও"), isOn: $showWorkedSplit)
+            Toggle(L.t("Show worked / scheduled split", "করা/ঠিক করা কাজ আলাদা দেখাও"), isOn: $showWorkedSplit).tint(DS.accent)
             Picker(L.t("Currency symbol", "টাকার চিহ্ন"), selection: $currencySymbol) {
                 Text("¥ Yen").tag("¥")
                 Text("$ Dollar").tag("$")
@@ -211,29 +227,55 @@ struct SettingsView: View {
     @ViewBuilder
     private var inputSection: some View {
         Section(L.t("Input & shifts", "লেখা ও শিফট")) {
-            Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput)
-            Toggle(L.t("Spot baito (shifts without a workplace)", "স্পট বাইতো (কাজের জায়গা ছাড়া শিফট)"), isOn: $spotBaitoEnabled)
+            Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput).tint(DS.accent)
+            Toggle(L.t("Spot baito (shifts without a workplace)", "স্পট বাইতো (কাজের জায়গা ছাড়া শিফট)"), isOn: $spotBaitoEnabled).tint(DS.accent)
         }
     }
 
     @ViewBuilder
     private var notificationsSection: some View {
-        Section(L.t("Notifications", "নোটিফিকেশন")) {
-            Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders)
-            Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices)
+        Section {
+            Toggle(L.t("Work-day reminder (10:00 AM)", "কাজের দিনের রিমাইন্ডার (সকাল ১০টা)"), isOn: $workDayReminder).tint(DS.accent)
+            Toggle(L.t("Leave-home alert (train)", "বাসা থেকে বের হওয়ার অ্যালার্ট (ট্রেন)"), isOn: $leaveHomeAlert).tint(DS.accent)
+            HStack {
+                Text(L.t("Home station", "বাসার স্টেশন"))
+                Spacer()
+                TextField("Station (e.g. Ikebukuro)", text: $homeStation)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 190)
+                    .refValuePill()
+            }
+            Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders).tint(DS.accent)
+            Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices).tint(DS.accent)
+        } header: {
+            Text(L.t("Notifications", "নোটিফিকেশন"))
+        } footer: {
+            Text("Work-day reminder comes at 10:00 AM on the shift day (the evening before for shifts starting by 10:00). The leave-home alert fires 10 minutes before you must leave, using each workplace's work station, travel time and buffer — set those in Workplaces. Tapping it opens Google Maps transit directions from your home station.")
         }
+        .onChange(of: workDayReminder) { _, _ in rescheduleNotifications() }
+        .onChange(of: leaveHomeAlert) { _, _ in rescheduleNotifications() }
         .onChange(of: shiftReminders) { _, _ in rescheduleNotifications() }
         .onChange(of: paydayNotices) { _, _ in rescheduleNotifications() }
+        .onChange(of: homeStation) { _, _ in
+            // Debounce: reschedule once typing pauses, and never
+            // prompt for permission just for editing the station.
+            homeStationRescheduleTask?.cancel()
+            homeStationRescheduleTask = Task {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard !Task.isCancelled else { return }
+                rescheduleNotifications(requestAuthorization: false)
+            }
+        }
     }
 
     @ViewBuilder
     private var visaSection: some View {
         Section {
-            Toggle(L.t("Student hours guard", "ছাত্রদের ঘণ্টার সীমা"), isOn: $studentGuardEnabled)
+            Toggle(L.t("Student hours guard", "ছাত্রদের ঘণ্টার সীমা"), isOn: $studentGuardEnabled).tint(DS.accent)
             if studentGuardEnabled {
                 Stepper("Weekly limit: \(Int(weeklyLimitHours))h",
                         value: $weeklyLimitHours, in: 1...60, step: 1)
-                Toggle(L.t("Break mode (40h limit)", "ব্রেক মোড (৪০ ঘণ্টা সীমা)"), isOn: $breakModeEnabled)
+                Toggle(L.t("Break mode (40h limit)", "ব্রেক মোড (৪০ ঘণ্টা সীমা)"), isOn: $breakModeEnabled).tint(DS.accent)
             }
         } header: {
             Text(L.t("Visa hours", "ভিসার ঘণ্টা"))
@@ -308,13 +350,19 @@ struct SettingsView: View {
         }
     }
 
-    private func rescheduleNotifications() {
-        if shiftReminders || paydayNotices {
-            NotificationManager.requestAuthorization()
+    private func rescheduleNotifications(requestAuthorization: Bool = true) {
+        if requestAuthorization,
+           workDayReminder || leaveHomeAlert || shiftReminders || paydayNotices {
+            ReminderManager.requestAuthorization()
         }
-        NotificationManager.reschedule(
+        ReminderManager.reschedule(
             shifts: shifts, workplaces: workplaces,
-            shiftReminders: shiftReminders, paydayNotices: paydayNotices,
-            currencySymbol: currencySymbol)
+            settings: ReminderManager.Settings(
+                workDayReminder: workDayReminder,
+                leaveHomeAlert: leaveHomeAlert,
+                shiftReminders: shiftReminders,
+                paydayNotices: paydayNotices,
+                homeStation: homeStation,
+                currencySymbol: currencySymbol))
     }
 }

@@ -18,6 +18,8 @@ struct AnalyticsView: View {
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
     @Query(sort: \BonusEntry.date) private var bonuses: [BonusEntry]
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
+    // Observing the theme key re-renders this tab live when the
+    // picker changes it (DS tokens read the new palette).
     @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
     @State private var tab: Tab = .summary
     @State private var displayedMonth = Calendar.current.startOfMonth(for: Date())
@@ -262,7 +264,7 @@ struct AnalyticsView: View {
                 .padding(16)
             }
             .background(DS.pageBackground)
-            .tint(.primary)
+            .tint(DS.tintColor)
             .navigationTitle(L.t("Analytics", "হিসাব"))
         }
     }
@@ -466,7 +468,7 @@ struct AnalyticsView: View {
                         Spacer()
                         Text(MoneyFormatter.string(data.monthTotal, symbol: currencySymbol))
                             .font(.headline.weight(.bold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(DS.accentInk)
                             .padding(.horizontal, 12).padding(.vertical, 5)
                             .background(Capsule().fill(DS.accent))
                     }

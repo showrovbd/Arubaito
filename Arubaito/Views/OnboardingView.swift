@@ -6,7 +6,7 @@ struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SettingsKey.onboardingDone) private var onboardingDone = false
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.sunshine.rawValue
+    @ObservedObject private var themeStore = ThemeStore.shared
     @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
     @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
     @AppStorage(SettingsKey.shiftReminders) private var shiftReminders = false
@@ -64,7 +64,8 @@ struct OnboardingView: View {
             .padding(.bottom, 20)
         }
         .background(DS.pageBackground)
-        .tint(.primary)
+        .tint(DS.tintColor)
+        .preferredColorScheme(.light)
     }
 
     private func pageLayout(icon: String, title: String, subtitle: String,
@@ -76,7 +77,7 @@ struct OnboardingView: View {
                         .frame(width: 96, height: 96)
                     Image(systemName: icon)
                         .font(.system(size: 42, weight: .semibold))
-                        .foregroundStyle(DS.accent)
+                        .foregroundStyle(DS.accentDark)
                 }
                 .padding(.top, 28)
                 Text(title).font(DSFont.largeTitle).tracking(-0.5).multilineTextAlignment(.center)
@@ -114,14 +115,14 @@ struct OnboardingView: View {
                    subtitle: "You can change this anytime in Settings.") {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16) {
                 ForEach(AppTheme.allCases) { theme in
-                    Button { themeRaw = theme.rawValue } label: {
+                    Button { themeStore.select(theme); Haptics.selection() } label: {
                         VStack(spacing: 6) {
-                            Circle().fill(theme.color).frame(width: 52, height: 52)
+                            Circle().fill(theme.accent).frame(width: 52, height: 52)
                                 .overlay {
-                                    if themeRaw == theme.rawValue {
+                                    if themeStore.theme == theme {
                                         Image(systemName: "checkmark")
                                             .font(.headline.weight(.bold))
-                                            .foregroundStyle(theme == .sunshine ? .black : .white)
+                                            .foregroundStyle(theme.onAccent)
                                     }
                                 }
                             Text(theme.title).font(.caption)
@@ -147,7 +148,7 @@ struct OnboardingView: View {
                                     Circle().fill(DS.accent).frame(width: 24, height: 24)
                                     Image(systemName: "checkmark")
                                         .font(.caption.weight(.bold))
-                                        .foregroundStyle(.black)
+                                        .foregroundStyle(DS.accentInk)
                                 }
                             }
                         }
@@ -165,9 +166,9 @@ struct OnboardingView: View {
         pageLayout(icon: "gearshape.fill", title: L.t("Basic settings", "সাধারণ সেটিংস"),
                    subtitle: "Time input style and notifications.") {
             VStack(spacing: 12) {
-                Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput)
-                Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders)
-                Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices)
+                Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput).tint(DS.accent)
+                Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders).tint(DS.accent)
+                Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices).tint(DS.accent)
             }
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous)

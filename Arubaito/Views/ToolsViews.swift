@@ -305,6 +305,7 @@ struct CalculatorView: View {
             .padding(16)
             .background(DS.pageBackground)
             .presentationBackground(DS.pageBackground)
+            .preferredColorScheme(.light)
             .navigationTitle(L.t("Calculator", "ক্যালকুলেটর"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -322,7 +323,7 @@ struct CalculatorView: View {
     }
 
     private func keyForeground(_ key: String) -> Color {
-        if key == "=" { return .black }
+        if key == "=" { return DS.accentInk }
         return .primary
     }
 

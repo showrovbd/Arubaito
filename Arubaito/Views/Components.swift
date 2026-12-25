@@ -71,7 +71,7 @@ struct Card<Content: View>: View {
     }
 }
 
-/// Primary action: yellow pill, black bold label (reference look).
+/// Primary action: theme-accent pill, on-accent bold label.
 struct PrimaryPillButton: View {
     let title: String
     var icon: String? = nil
@@ -104,8 +104,8 @@ struct PrimaryPillButton: View {
     }
 }
 
-/// Empty state: pale-yellow circle icon, title, subtitle, optional
-/// yellow pill action.
+/// Empty state: soft-accent circle icon, title, subtitle, optional
+/// accent pill action.
 struct EmptyStateView: View {
     let icon: String
     let title: String
@@ -143,7 +143,7 @@ struct EmptyStateView: View {
     }
 }
 
-/// White pill background for text fields / pickers on lavender sheets.
+/// White pill background for text fields / pickers on tinted sheets.
 struct PillField: ViewModifier {
     func body(content: Content) -> some View {
         content
