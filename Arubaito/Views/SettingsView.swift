@@ -247,15 +247,15 @@ struct SettingsView: View {
                     .refValuePill()
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(L.t("Google Maps API key (real-time trains)",
-                         "Google Maps API key (রিয়েল-টাইম ট্রেন)"))
+                Text(L.t("Google Routes API key (real-time trains)",
+                         "Google Routes API key (রিয়েল-টাইম ট্রেন)"))
                 SecureField("AIza…", text: $googleMapsAPIKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .refValuePill()
                 Text(googleMapsAPIKey.trimmingCharacters(in: .whitespaces).isEmpty
-                     ? L.t("Optional. With your own key, leave-home alerts show the exact train. Without it, travel-time estimates are used.",
-                           "ঐচ্ছিক। নিজের key থাকলে ঠিক কোন ট্রেন ধরতে হবে তা দেখাবে। না থাকলে আনুমানিক সময় ব্যবহার হবে।")
+                     ? L.t("Optional. Enable the Routes API in Google Cloud and paste your key here; leave-home alerts will show the exact train. Without it, travel-time estimates are used.",
+                           "ঐচ্ছিক। Google Cloud-এ Routes API চালু করে key এখানে বসাও; বাসা থেকে বের হওয়ার অ্যালার্টে ঠিক কোন ট্রেন ধরতে হবে তা দেখাবে। না থাকলে আনুমানিক সময় ব্যবহার হবে।")
                      : L.t("Real-time trains on — plans refresh when the app opens.",
                            "রিয়েল-টাইম ট্রেন চালু — app খুললেই আপডেট হবে।"))
                     .font(.caption).foregroundStyle(.secondary)
