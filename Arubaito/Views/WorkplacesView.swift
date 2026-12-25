@@ -9,7 +9,6 @@ struct WorkplacesView: View {
     @State private var adding = false
 
     var body: some View {
-        NavigationStack {
             Group {
                 if workplaces.isEmpty {
                     ContentUnavailableView(
@@ -54,7 +53,6 @@ struct WorkplacesView: View {
             .sheet(item: $editing) { place in
                 WorkplaceEditorView(workplace: place)
             }
-        }
     }
 
     private func workplaceCard(_ place: Workplace) -> some View {
