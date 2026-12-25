@@ -508,7 +508,12 @@ enum SnapshotRefresher {
     }
 
     static func leaveBy(for shift: Shift) -> Date? {
-        // Per-workplace commute settings (station-to-station) first.
+        // Real-time Google Maps plan first, when cached.
+        if let plan = TransitService.cachedPlan(shiftID: shift.id,
+                                                shiftStart: shift.start) {
+            return plan.leaveBy
+        }
+        // Per-workplace commute settings (station-to-station) next.
         if let workplace = shift.workplace, workplace.travelMinutes > 0 {
             return ReminderManager.leaveBy(shift: shift, workplace: workplace)
         }
@@ -516,6 +521,15 @@ enum SnapshotRefresher {
         else { return nil }
         return shift.start.addingTimeInterval(
             -Double(travel + leaveBufferMinutes) * 60)
+    }
+
+    /// "16:24 Yamanote Line from Ikebukuro" from the cached
+    /// real-time plan, nil without an API key / plan.
+    static func trainText(for shift: Shift) -> String? {
+        guard let plan = TransitService.cachedPlan(
+            shiftID: shift.id, shiftStart: shift.start) else { return nil }
+        return "\(TransitService.hhmm(plan.trainDeparture)) "
+            + "\(plan.lineName) from \(plan.departureStation)"
     }
 
     static func refresh(shifts: [Shift], workplaces: [Workplace],
@@ -578,7 +592,9 @@ enum SnapshotRefresher {
             themeAccentHex: theme.accentHex,
             themeAccentDarkHex: theme.accentDarkHex,
             themePageHex: theme.pageTintHex,
-            themeAccentSoftHex: theme.accentSoftHex
+            themeAccentSoftHex: theme.accentSoftHex,
+            todayTrainText: todayShift.flatMap { trainText(for: $0) },
+            nextTrainText: nextShift.flatMap { trainText(for: $0) }
         ))
         WidgetCenter.shared.reloadAllTimelines()
     }
