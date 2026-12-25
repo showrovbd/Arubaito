@@ -49,7 +49,7 @@ struct OnboardingView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(DS.pageBackground)
     }
 
     private func pageLayout(icon: String, title: String, subtitle: String,
@@ -60,7 +60,7 @@ struct OnboardingView: View {
                     .font(.system(size: 54))
                     .foregroundStyle(AppTheme.current(themeRaw).color)
                     .padding(.top, 40)
-                Text(title).font(.title.weight(.bold)).multilineTextAlignment(.center)
+                Text(title).font(DSFont.largeTitle).tracking(-0.5).multilineTextAlignment(.center)
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -85,7 +85,7 @@ struct OnboardingView: View {
                 ForEach(AppTheme.allCases) { theme in
                     Button { themeRaw = theme.rawValue } label: {
                         VStack(spacing: 6) {
-                            Circle().fill(theme.color.gradient).frame(width: 52, height: 52)
+                            Circle().fill(theme.color).frame(width: 52, height: 52)
                                 .overlay {
                                     if themeRaw == theme.rawValue {
                                         Image(systemName: "checkmark")
