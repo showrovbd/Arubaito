@@ -87,6 +87,39 @@ enum ReminderManager {
             .requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    // MARK: - Test notifications (Menu -> Notifications)
+
+    /// Schedule a one-off test notification a few seconds out so
+    /// Showrov can verify delivery. Ids use a `test-` prefix, NOT
+    /// `reminder-`, so `reschedule` never clears them. Requests
+    /// authorization first; completion reports whether it was
+    /// granted (false = notifications are off for the app).
+    static func scheduleTestNotification(
+        id: String, title: String, body: String,
+        delaySeconds: TimeInterval,
+        userInfo: [String: Any] = [:],
+        completion: @escaping (Bool) -> Void
+    ) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            guard granted else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            content.userInfo = userInfo
+            let trigger = UNTimeIntervalNotificationTrigger(
+                timeInterval: max(1, delaySeconds), repeats: false)
+            center.add(UNNotificationRequest(
+                identifier: "test-\(id)", content: content, trigger: trigger)) { error in
+                DispatchQueue.main.async { completion(error == nil) }
+            }
+        }
+    }
+
     // MARK: - Pure helpers (also for the widget snapshot)
 
     /// When to leave home for a shift, or nil when no commute travel

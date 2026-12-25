@@ -15,6 +15,10 @@ import Foundation
 enum TransitService {
 
     static let apiKeyKey = "settings.googleMapsAPIKey"
+    /// JSON `LastFetch`, shown as the API status line in
+    /// Menu -> Notifications. Public so the view can @AppStorage it
+    /// and update live after a test.
+    static let lastFetchKey = "settings.transitLastFetch"
     // v2: plans gained the route polyline for the map card; bumping
     // the key refetches plans once instead of showing map-less ones.
     private static let cacheKey = "settings.transitCache.v2"
@@ -54,6 +58,104 @@ enum TransitService {
                 + "\(TransitService.hhmm(trainDeparture)) \(lineName) "
                 + "from \(departureStation)"
         }
+    }
+
+    // MARK: - Last fetch status + errors (for the test tools)
+
+    /// Result of the most recent Routes API call, success or
+    /// failure, so Settings can show whether real-time trains are
+    /// actually working instead of failing silently.
+    struct LastFetch: Codable, Equatable {
+        var date: Date
+        var success: Bool
+        var messageEN: String
+        var messageBN: String
+        var message: String { L.t(messageEN, messageBN) }
+    }
+
+    static var lastFetch: LastFetch? {
+        guard let data = UserDefaults.standard.data(forKey: lastFetchKey)
+        else { return nil }
+        return try? JSONDecoder().decode(LastFetch.self, from: data)
+    }
+
+    private static func recordFetch(success: Bool,
+                                    messageEN: String, messageBN: String) {
+        let status = LastFetch(date: Date(), success: success,
+                               messageEN: messageEN, messageBN: messageBN)
+        if let data = try? JSONEncoder().encode(status) {
+            UserDefaults.standard.set(data, forKey: lastFetchKey)
+        }
+    }
+
+    /// Why a Routes API call failed, in plain words for the test
+    /// result line (English / Bangla).
+    enum TransitError: Error, Equatable {
+        case noKey
+        case apiNotEnabled
+        case invalidKey
+        case quotaExceeded
+        case noRoute
+        case network(String)
+        case http(status: Int, message: String)
+
+        var messageEN: String {
+            switch self {
+            case .noKey:
+                return "No API key yet — paste your Google Maps API key above."
+            case .apiNotEnabled:
+                return "Routes API is not enabled in your Google Cloud project. Enable Routes API (and Places API (New) for station suggestions), wait a minute, then test again."
+            case .invalidKey:
+                return "Google rejected the API key. Check the key was copied fully and that its restrictions allow the Routes API."
+            case .quotaExceeded:
+                return "Google quota exceeded for now. Check usage/billing in Google Cloud, or test again later."
+            case .noRoute:
+                return "No train route found between these stations for that time. Check both station names."
+            case .network(let detail):
+                return "Network problem: \(detail)"
+            case .http(let status, let message):
+                return "Google error \(status): \(message)"
+            }
+        }
+
+        var messageBN: String {
+            switch self {
+            case .noKey:
+                return "এখনো API key বসানো হয়নি — উপরে Google Maps API key বসাও।"
+            case .apiNotEnabled:
+                return "Google Cloud project-এ Routes API চালু করা হয়নি। Routes API চালু করো (স্টেশন সাজেশনের জন্য Places API (New)-ও), এক মিনিট অপেক্ষা করে আবার টেস্ট করো।"
+            case .invalidKey:
+                return "Google key-টা নিচ্ছে না। পুরো key ঠিকমতো কপি হয়েছে কিনা আর key-র restriction-এ Routes API আছে কিনা দেখো।"
+            case .quotaExceeded:
+                return "Google-এর quota শেষ আপাতত। Google Cloud-এ usage/billing দেখো, বা পরে আবার টেস্ট করো।"
+            case .noRoute:
+                return "এই সময়ে দুই স্টেশনের মধ্যে ট্রেনের রুট পাওয়া যায়নি। দুটো স্টেশনের নাম ঠিক আছে কিনা দেখো।"
+            case .network(let detail):
+                return "নেটওয়ার্কের সমস্যা: \(detail)"
+            case .http(let status, let message):
+                return "Google error \(status): \(message)"
+            }
+        }
+
+        var message: String { L.t(messageEN, messageBN) }
+    }
+
+    /// One-off route check for the "Test train alert" button:
+    /// calls the Routes API now and reports the exact train or the
+    /// plain reason it failed. Does not touch the plan cache.
+    static func testRoute(homeStation: String, workStation: String,
+                          arrival: Date,
+                          bufferMinutes: Int) async -> Result<Plan, TransitError> {
+        guard hasKey else {
+            recordFetch(success: false,
+                        messageEN: TransitError.noKey.messageEN,
+                        messageBN: TransitError.noKey.messageBN)
+            return .failure(.noKey)
+        }
+        return await fetchPlanResult(
+            shiftID: UUID(), shiftStart: arrival,
+            homeStation: homeStation, workStation: workStation,
+            bufferMinutes: bufferMinutes)
     }
 
     // MARK: - Cache (UserDefaults, JSON)
@@ -141,9 +243,28 @@ enum TransitService {
     private static func fetchPlan(shiftID: UUID, shiftStart: Date,
                                   homeStation: String, workStation: String,
                                   bufferMinutes: Int) async -> Plan? {
+        try? await fetchPlanResult(
+            shiftID: shiftID, shiftStart: shiftStart,
+            homeStation: homeStation, workStation: workStation,
+            bufferMinutes: bufferMinutes).get()
+    }
+
+    /// Same call as `fetchPlan`, but keeps the failure reason and
+    /// records it as the last-fetch status either way.
+    private static func fetchPlanResult(
+        shiftID: UUID, shiftStart: Date,
+        homeStation: String, workStation: String,
+        bufferMinutes: Int
+    ) async -> Result<Plan, TransitError> {
+        func fail(_ error: TransitError) -> Result<Plan, TransitError> {
+            recordFetch(success: false,
+                        messageEN: error.messageEN,
+                        messageBN: error.messageBN)
+            return .failure(error)
+        }
         guard let url = URL(
             string: "https://routes.googleapis.com/directions/v2:computeRoutes")
-        else { return nil }
+        else { return fail(.network("bad URL")) }
 
         let arrivalFormatter = ISO8601DateFormatter()
         arrivalFormatter.formatOptions = [.withInternetDateTime]
@@ -168,14 +289,15 @@ enum TransitService {
         do {
             request.httpBody = try JSONEncoder().encode(body)
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                return nil
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard statusCode == 200 else {
+                return fail(googleError(statusCode: statusCode, data: data))
             }
             let decoded = try JSONDecoder().decode(RoutesResponse.self, from: data)
             guard let route = decoded.routes?.first,
                   let steps = route.legs?.first?.steps,
                   !steps.isEmpty
-            else { return nil }
+            else { return fail(.noRoute) }
             let encodedPolyline = route.polyline?.encodedPolyline
 
             // First transit step = the train to catch; walking
@@ -217,11 +339,12 @@ enum TransitService {
             }
 
             guard let firstTrain, let lastTransitArrival else {
-                return nil // walking-only route: fallback logic is fine
+                // Walking-only route: no train to catch.
+                return fail(.noRoute)
             }
             let leaveBy = firstTrain.departure.addingTimeInterval(
                 -(walkSecondsBeforeFirstTrain + Double(bufferMinutes * 60)))
-            return Plan(
+            let plan = Plan(
                 shiftID: shiftID.uuidString,
                 shiftStart: shiftStart,
                 homeStation: homeStation,
@@ -234,9 +357,62 @@ enum TransitService {
                     walkSecondsAfterLastTrain),
                 fetchedAt: Date(),
                 encodedPolyline: encodedPolyline)
+            recordFetch(
+                success: true,
+                messageEN: "OK — \(plan.summary), arrive \(hhmm(plan.arrival))",
+                messageBN: "ঠিক আছে — \(plan.summary), পৌঁছাবে \(hhmm(plan.arrival))")
+            return .success(plan)
+        } catch let error as URLError {
+            return fail(.network(error.localizedDescription))
         } catch {
-            return nil
+            return fail(.network(error.localizedDescription))
         }
+    }
+
+    /// Map a Google error body to a plain reason. Routes API errors
+    /// look like {"error": {"code": 403, "message": "...",
+    /// "status": "PERMISSION_DENIED", "details": [{"reason":
+    /// "SERVICE_DISABLED" / "API_KEY_INVALID", ...}]}}.
+    private static func googleError(statusCode: Int, data: Data) -> TransitError {
+        let decoded = try? JSONDecoder().decode(GoogleErrorResponse.self,
+                                                from: data)
+        let message = decoded?.error?.message ?? ""
+        let status = decoded?.error?.status ?? ""
+        let reasons = (decoded?.error?.details ?? [])
+            .compactMap { $0.reason }
+        let lower = message.lowercased()
+        if statusCode == 429 || status == "RESOURCE_EXHAUSTED"
+            || lower.contains("quota") {
+            return .quotaExceeded
+        }
+        if reasons.contains("API_KEY_INVALID")
+            || lower.contains("api key not valid")
+            || lower.contains("api_key_invalid") {
+            return .invalidKey
+        }
+        if reasons.contains("SERVICE_DISABLED")
+            || lower.contains("has not been used")
+            || lower.contains("is disabled")
+            || lower.contains("not enabled") {
+            return .apiNotEnabled
+        }
+        if statusCode == 401 || statusCode == 403 {
+            // Key restrictions (API/IP/app) also land here.
+            return .invalidKey
+        }
+        return .http(status: statusCode,
+                     message: message.isEmpty ? "unknown error" : message)
+    }
+
+    private struct GoogleErrorResponse: Decodable {
+        struct Body: Decodable {
+            let code: Int?
+            let message: String?
+            let status: String?
+            let details: [Detail]?
+        }
+        struct Detail: Decodable { let reason: String? }
+        let error: Body?
     }
 
     /// Address for the Routes API. Autocomplete fills exact names
