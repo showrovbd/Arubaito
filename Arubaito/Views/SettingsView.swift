@@ -1,52 +1,193 @@
 import SwiftUI
+import SwiftData
 
 struct SettingsView: View {
+    @Query(sort: \Shift.start) private var shifts: [Shift]
+    @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
+    @Query(sort: \BonusEntry.date) private var bonuses: [BonusEntry]
+
     @AppStorage(SettingsKey.weekStartDay) private var weekStartDay = 2
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
-    @AppStorage(SettingsKey.showTimeOnCalendar) private var showTimeOnCalendar = true
     @AppStorage(SettingsKey.studentGuardEnabled) private var studentGuardEnabled = true
     @AppStorage(SettingsKey.weeklyLimitHours) private var weeklyLimitHours = 28.0
     @AppStorage(SettingsKey.breakModeEnabled) private var breakModeEnabled = false
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.indigo.rawValue
+    @AppStorage(SettingsKey.calendarDisplayMode) private var displayModeRaw = CalendarDisplayMode.time.rawValue
+    @AppStorage(SettingsKey.monthlyGoal) private var monthlyGoal = 100000.0
+    @AppStorage(SettingsKey.shiftReminders) private var shiftReminders = false
+    @AppStorage(SettingsKey.paydayNotices) private var paydayNotices = false
+    @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
+    @AppStorage(SettingsKey.spotBaitoEnabled) private var spotBaitoEnabled = true
+    @AppStorage(SettingsKey.showWorkedSplit) private var showWorkedSplit = true
+    @AppStorage(SettingsKey.onboardingDone) private var onboardingDone = false
+    @AppStorage(SettingsKey.language) private var language = "en"
+
+    @State private var goalText = ""
+    @State private var showingCalculator = false
+    @State private var showingOnboarding = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Calendar") {
-                    Picker("Week starts on", selection: $weekStartDay) {
-                        Text("Sunday").tag(1)
-                        Text("Monday").tag(2)
+                Section(L.t("Language", "ভাষা")) {
+                    Picker(L.t("Language", "ভাষা"), selection: $language) {
+                        Text("English").tag("en")
+                        Text("বাংলা").tag("bn")
                     }
-                    Toggle("Show shift time on calendar", isOn: $showTimeOnCalendar)
-                    Picker("Currency symbol", selection: $currencySymbol) {
+                    .pickerStyle(.segmented)
+                    .onChange(of: language) { _, _ in Haptics.selection() }
+                }
+
+                Section(L.t("Theme", "থিম")) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
+                        ForEach(AppTheme.allCases) { theme in
+                            Button {
+                                themeRaw = theme.rawValue
+                                Haptics.selection()
+                            } label: {
+                                ZStack {
+                                    Circle().fill(theme.color.gradient)
+                                        .frame(width: 40, height: 40)
+                                    if themeRaw == theme.rawValue {
+                                        Image(systemName: "checkmark")
+                                            .font(.headline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(theme.title)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section(L.t("Calendar", "ক্যালেন্ডার")) {
+                    Picker(L.t("Week starts on", "সপ্তাহ শুরু"), selection: $weekStartDay) {
+                        Text(L.t("Sunday", "রবিবার")).tag(1)
+                        Text(L.t("Monday", "সোমবার")).tag(2)
+                    }
+                    Picker(L.t("Shift display", "শিফট দেখানোর ধরন"), selection: $displayModeRaw) {
+                        ForEach(CalendarDisplayMode.allCases) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                    Toggle(L.t("Show worked / scheduled split", "করা/ঠিক করা কাজ আলাদা দেখাও"), isOn: $showWorkedSplit)
+                    Picker(L.t("Currency symbol", "টাকার চিহ্ন"), selection: $currencySymbol) {
                         Text("¥ Yen").tag("¥")
                         Text("$ Dollar").tag("$")
                         Text("€ Euro").tag("€")
                         Text("৳ Taka").tag("৳")
                     }
+                    LabeledContent(L.t("Text size", "লেখার সাইজ"), value: "Follows iOS Dynamic Type")
                 }
 
+                Section(L.t("Goal", "লক্ষ্য")) {
+                    HStack {
+                        Text(L.t("Monthly income goal", "মাসের আয়ের লক্ষ্য"))
+                        Spacer()
+                        Text(currencySymbol).foregroundStyle(.secondary)
+                        TextField("100000", text: $goalText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 100)
+                            .onSubmit { saveGoal() }
+                    }
+                    if monthlyGoal > 0 {
+                        Text("Current goal: \(MoneyFormatter.string(monthlyGoal, symbol: currencySymbol)) / month")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                Section(L.t("Input & shifts", "লেখা ও শিফট")) {
+                    Toggle(L.t("Tenkey (numeric) time input", "নম্বর দিয়ে সময় লেখা"), isOn: $tenkeyTimeInput)
+                    Toggle(L.t("Spot baito (shifts without a workplace)", "স্পট বাইতো (কাজের জায়গা ছাড়া শিফট)"), isOn: $spotBaitoEnabled)
+                }
+
+                Section(L.t("Notifications", "নোটিফিকেশন")) {
+                    Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders)
+                    Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices)
+                }
+                .onChange(of: shiftReminders) { _, _ in rescheduleNotifications() }
+                .onChange(of: paydayNotices) { _, _ in rescheduleNotifications() }
+
                 Section {
-                    Toggle("Student hours guard", isOn: $studentGuardEnabled)
+                    Toggle(L.t("Student hours guard", "ছাত্রদের ঘণ্টার সীমা"), isOn: $studentGuardEnabled)
                     if studentGuardEnabled {
                         Stepper("Weekly limit: \(Int(weeklyLimitHours))h",
                                 value: $weeklyLimitHours, in: 1...60, step: 1)
-                        Toggle("Break mode (40h limit)", isOn: $breakModeEnabled)
+                        Toggle(L.t("Break mode (40h limit)", "ব্রেক মোড (৪০ ঘণ্টা সীমা)"), isOn: $breakModeEnabled)
                     }
                 } header: {
-                    Text("Visa hours")
+                    Text(L.t("Visa hours", "ভিসার ঘণ্টা"))
                 } footer: {
                     Text("International students in Japan may generally work up to 28 hours per week while school is in session, and up to 40 hours per week during long school breaks. This is a reminder only — always check your own visa conditions.")
                 }
 
-                Section("About") {
-                    LabeledContent("App", value: "Arubaito")
-                    LabeledContent("Version", value: "1.0")
-                    Text("Track shifts, calculate pay with Japan's +25% night premium, and stay inside your student work-hour limit.")
+                Section(L.t("Tools", "টুলস")) {
+                    NavigationLink {
+                        ShiftListView()
+                    } label: {
+                        Label(L.t("Shift list", "শিফটের তালিকা"), systemImage: "list.bullet.rectangle")
+                    }
+                    NavigationLink {
+                        HoursSummaryView()
+                    } label: {
+                        Label(L.t("Work-hours summary", "কাজের ঘণ্টার হিসাব"), systemImage: "clock.badge.checkmark")
+                    }
+                    Button {
+                        showingCalculator = true
+                    } label: {
+                        Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
+                    }
+                    ShareLink(
+                        item: CSVExporter.makeCSV(shifts: shifts, bonuses: bonuses),
+                        preview: SharePreview("Arubaito shifts CSV")
+                    ) {
+                        Label(L.t("Export shifts as CSV", "CSV হিসেবে শিফট পাঠাও"), systemImage: "square.and.arrow.up")
+                    }
+                }
+
+                Section(L.t("About", "সম্পর্কে")) {
+                    LabeledContent(L.t("App", "অ্যাপ"), value: "Arubaito")
+                    LabeledContent(L.t("Version", "ভার্সন"), value: "1.1")
+                    Text("Track shifts, calculate pay with Japan's night/overtime/holiday premiums, watch the income walls, and stay inside your student work-hour limit. No ads, no premium locks.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Button {
+                        showingOnboarding = true
+                    } label: {
+                        Label(L.t("Run setup again", "আবার সেটআপ করো"), systemImage: "sparkles")
+                    }
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle(L.t("Settings", "সেটিংস"))
+            .sheet(isPresented: $showingCalculator) {
+                CalculatorView()
+            }
+            .fullScreenCover(isPresented: $showingOnboarding) {
+                OnboardingView()
+            }
+            .onAppear {
+                goalText = monthlyGoal > 0 ? String(Int(monthlyGoal)) : ""
+            }
+            .onDisappear { saveGoal() }
         }
+    }
+
+    private func saveGoal() {
+        if let value = Double(goalText), value >= 0 {
+            monthlyGoal = value
+        }
+    }
+
+    private func rescheduleNotifications() {
+        if shiftReminders || paydayNotices {
+            NotificationManager.requestAuthorization()
+        }
+        NotificationManager.reschedule(
+            shifts: shifts, workplaces: workplaces,
+            shiftReminders: shiftReminders, paydayNotices: paydayNotices,
+            currencySymbol: currencySymbol)
     }
 }
