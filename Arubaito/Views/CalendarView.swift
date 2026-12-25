@@ -68,7 +68,7 @@ struct CalendarView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(DS.pageBackground)
             .navigationTitle("Arubaito")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -138,22 +138,22 @@ struct CalendarView: View {
                 }
                 Spacer()
                 Text(displayedMonth.formatted(.dateTime.year().month(.wide)))
-                    .font(.title2.weight(.bold))
+                    .font(DSFont.title).tracking(-0.3)
                 Spacer()
                 Button { moveMonth(by: 1) } label: {
                     Image(systemName: "chevron.right").font(.headline)
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L.t("Expected pay", "সম্ভাব্য বেতন"))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.secondary)
                     Text(MoneyFormatter.string(monthPay, symbol: currencySymbol))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(DSFont.figure).tracking(-0.5).monospacedDigit()
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
@@ -161,10 +161,10 @@ struct CalendarView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(MoneyFormatter.hours(monthHours))
                         .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text("\(monthShifts.count) shifts")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.secondary)
                 }
             }
             if showWorkedSplit {
@@ -177,17 +177,11 @@ struct CalendarView: View {
                     Spacer()
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.secondary)
             }
         }
         .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(LinearGradient(
-                    colors: AppTheme.current(themeRaw).gradient,
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-                .shadow(color: AppTheme.current(themeRaw).color.opacity(0.35), radius: 14, y: 6)
-        )
+        .glassSurface(cornerRadius: 24)
         .padding(.top, 8)
     }
 
@@ -204,7 +198,7 @@ struct CalendarView: View {
     private var studentGuardCard: some View {
         let limit = effectiveLimit
         let ratio = limit > 0 ? weekHours / limit : 0
-        let tint: Color = ratio >= 1 ? .red : (ratio >= 0.85 ? .orange : .green)
+        let tint: Color = ratio >= 1 ? DS.danger : (ratio >= 0.85 ? DS.warning : AppTheme.current(themeRaw).color)
         return Card {
             HStack(spacing: 16) {
                 ZStack {
@@ -220,10 +214,10 @@ struct CalendarView: View {
                         .font(.headline)
                     if ratio >= 1 {
                         Text(L.t("Over the limit — check your visa conditions.", "সীমা ছাড়িয়ে গেছে — ভিসার শর্ত দেখে নাও।"))
-                            .font(.caption).foregroundStyle(.red)
+                            .font(.caption).foregroundStyle(DS.danger)
                     } else if ratio >= 0.85 {
                         Text(L.t("Close to the limit. Plan carefully.", "সীমার কাছাকাছি। হিসাব করে চলো।"))
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.caption).foregroundStyle(DS.warning)
                     } else {
                         Text("\(MoneyFormatter.hours(max(0, limit - weekHours))) left this week.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -283,7 +277,7 @@ struct CalendarView: View {
                 Text("\(calendar.component(.day, from: day))")
                     .font(.subheadline.weight(isToday ? .bold : .regular))
                     .foregroundStyle(isToday ? .white
-                        : holiday != nil ? .red
+                        : holiday != nil ? DS.danger
                         : (inMonth ? .primary : .secondary.opacity(0.5)))
                     .frame(width: 26, height: 26)
                     .background(Circle().fill(isToday ? Color.accentColor : .clear))
@@ -313,9 +307,9 @@ struct CalendarView: View {
                                 .frame(maxWidth: .infinity)
                                 .background(
                                     RoundedRectangle(cornerRadius: 4)
-                                        .fill(shift.displayColor.opacity(0.85))
+                                        .fill(shift.displayColor.opacity(0.22))
                                 )
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                         }
                         if dayShifts.count > 2 {
                             Text("+\(dayShifts.count - 2)")
@@ -326,7 +320,7 @@ struct CalendarView: View {
                     if let holiday {
                         Text(holiday)
                             .font(.system(size: 6, weight: .medium))
-                            .foregroundStyle(.red.opacity(0.85))
+                            .foregroundStyle(DS.danger.opacity(0.85))
                             .lineLimit(1)
                     }
                 }
@@ -359,7 +353,7 @@ struct CalendarView: View {
                     if let holiday = JapaneseHolidays.name(for: day) {
                         Text(holiday)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.red)
+                            .foregroundStyle(DS.danger)
                     }
                 }
                 Spacer()
@@ -422,7 +416,7 @@ struct CalendarView: View {
             ForEach(dayBonuses) { bonus in
                 Card {
                     HStack(spacing: 10) {
-                        Image(systemName: "gift.fill").foregroundStyle(.orange)
+                        Image(systemName: "gift.fill").foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(bonus.title).font(.subheadline.weight(.semibold))
                             if let place = bonus.workplace {
@@ -432,7 +426,7 @@ struct CalendarView: View {
                         Spacer()
                         Text("+" + MoneyFormatter.string(bonus.amount, symbol: currencySymbol))
                             .font(.headline.weight(.bold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .contextMenu {
@@ -467,8 +461,8 @@ struct CalendarView: View {
                             Text(L.t("Paid leave", "বেতনসহ ছুটি"))
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(Color.green.opacity(0.18)))
-                                .foregroundStyle(.green)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                .foregroundStyle(.secondary)
                         }
                     }
                     Text("\(shift.start.timeText) – \(shift.end.timeText)\(shift.isOvernight ? " (+1)" : "") · break \(shift.breakMinutes)m")
