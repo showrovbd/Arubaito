@@ -120,7 +120,7 @@ struct AnalyticsView: View {
                 .padding(16)
                 .animation(.spring(duration: 0.45), value: tab)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(DS.pageBackground)
             .navigationTitle(L.t("Analytics", "হিসাব"))
         }
     }
@@ -156,10 +156,10 @@ struct AnalyticsView: View {
                           label: L.t("Total pay", "মোট বেতন"), tint: theme.color)
                 StatBlock(icon: "clock.fill",
                           value: MoneyFormatter.hours(monthShifts.reduce(0) { $0 + $1.paidHours }),
-                          label: L.t("Hours", "ঘণ্টা"), tint: .teal)
+                          label: L.t("Hours", "ঘণ্টা"), tint: .secondary)
                 StatBlock(icon: "calendar.badge.clock",
                           value: "\(monthShifts.count)",
-                          label: L.t("Shifts", "শিফট"), tint: .orange)
+                          label: L.t("Shifts", "শিফট"), tint: .secondary)
             }
         }
     }
@@ -178,7 +178,7 @@ struct AnalyticsView: View {
                             x: .value(L.t("Pay", "বেতন"), total.pay),
                             y: .value(L.t("Workplace", "কাজের জায়গা"), total.name)
                         )
-                        .foregroundStyle(total.color.gradient)
+                        .foregroundStyle(total.color.opacity(0.75))
                         .cornerRadius(6)
                         .annotation(position: .trailing) {
                             Text(MoneyFormatter.string(total.pay, symbol: currencySymbol))
@@ -215,10 +215,7 @@ struct AnalyticsView: View {
                         x: .value("Month", month.label),
                         y: .value(L.t("Pay", "বেতন"), month.pay)
                     )
-                    .foregroundStyle(
-                        LinearGradient(colors: theme.gradient,
-                                       startPoint: .bottom, endPoint: .top)
-                    )
+                    .foregroundStyle(theme.color.opacity(0.8))
                     .cornerRadius(6)
                 }
                 .chartYAxis {
@@ -276,18 +273,16 @@ struct AnalyticsView: View {
                             Spacer()
                             Text("\(Int((ratio * 100).rounded()))%")
                                 .font(.headline.weight(.bold))
-                                .foregroundStyle(ratio >= 1 ? .red : ratio >= 0.85 ? .orange : .green)
+                                .foregroundStyle(ratio >= 1 ? DS.danger : ratio >= 0.85 ? DS.warning : theme.color)
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 RoundedRectangle(cornerRadius: 6)
                                     .fill(Color(.tertiarySystemFill))
                                 RoundedRectangle(cornerRadius: 6)
-                                    .fill(LinearGradient(
-                                        colors: ratio >= 1 ? [.red, .orange]
-                                            : ratio >= 0.85 ? [.orange, .yellow]
-                                            : theme.gradient,
-                                        startPoint: .leading, endPoint: .trailing))
+                                    .fill(ratio >= 1 ? DS.danger
+                                          : ratio >= 0.85 ? DS.warning
+                                          : theme.color)
                                     .frame(width: geo.size.width * min(ratio, 1))
                             }
                         }
@@ -367,7 +362,7 @@ struct AnalyticsView: View {
                               label: "Paid hours", tint: theme.color)
                     StatBlock(icon: "calendar",
                               value: "\(days)",
-                              label: "Work days", tint: .teal)
+                              label: "Work days", tint: .secondary)
                     StatBlock(icon: "moon.fill",
                               value: MoneyFormatter.hours(nightHours),
                               label: "Night hours", tint: .purple)
@@ -396,7 +391,7 @@ struct AnalyticsView: View {
                         Label("\(leaveCount) paid-leave shift\(leaveCount == 1 ? "" : "s") this month",
                               systemImage: "leaf.fill")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -412,10 +407,7 @@ struct AnalyticsView: View {
                         x: .value("Month", month.label),
                         y: .value(L.t("Hours", "ঘণ্টা"), month.hours)
                     )
-                    .foregroundStyle(
-                        LinearGradient(colors: [.teal, .green.opacity(0.7)],
-                                       startPoint: .bottom, endPoint: .top)
-                    )
+                    .foregroundStyle(Color.primary.opacity(0.25))
                     .cornerRadius(6)
                 }
                 .frame(height: 170)
