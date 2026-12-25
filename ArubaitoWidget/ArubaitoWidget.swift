@@ -12,9 +12,9 @@ struct ArubaitoProvider: TimelineProvider {
             monthPay: 86400, monthHours: 72, monthShiftCount: 14,
             currencySymbol: "¥",
             todayShiftText: "FamilyMart · Today 17:00–22:00",
-            todayShiftColorHex: "#2E86DE",
+            todayShiftColorHex: "#8FA6B8",
             nextShiftText: "FamilyMart · Tomorrow 17:00–22:00",
-            nextShiftColorHex: "#2E86DE",
+            nextShiftColorHex: "#8FA6B8",
             updatedAt: Date()))
     }
 
