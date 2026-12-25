@@ -89,6 +89,13 @@ final class Workplace {
     var calcUnitMinutes: Int = 1
     var roundingRaw: String = SubYenRounding.round.rawValue
 
+    // Commute (additive, defaulted for migration safety). Leave-by =
+    // shift start - travelMinutes - bufferMinutes; the leave-home
+    // alert also needs workStation plus the home station in Settings.
+    var workStation: String = ""
+    var travelMinutes: Int = 0
+    var bufferMinutes: Int = 10
+
     @Relationship(deleteRule: .nullify, inverse: \Shift.workplace)
     var shifts: [Shift] = []
 
