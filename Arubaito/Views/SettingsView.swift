@@ -38,6 +38,12 @@ struct SettingsView: View {
     @State private var showingDuplicateConfirm = false
     @State private var duplicateResult: String?
     @State private var homeStationRescheduleTask: Task<Void, Never>?
+    // Notification / API test tools.
+    @AppStorage(TransitService.lastFetchKey) private var lastFetchData = Data()
+    @State private var testWorkplaceID = ""
+    @State private var testingTrain = false
+    @State private var trainTestResult: (success: Bool, text: String)?
+    @State private var reminderTestResult: String?
 
     var body: some View {
         NavigationStack {
@@ -260,6 +266,7 @@ struct SettingsView: View {
             }
             Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders).tint(DS.accent)
             Toggle(L.t("Payday notices", "বেতনের দিনের খবর"), isOn: $paydayNotices).tint(DS.accent)
+            notificationTestRows
         } header: {
             Text(L.t("Notifications", "নোটিফিকেশন"))
         } footer: {
@@ -290,6 +297,192 @@ struct SettingsView: View {
                 _ = await TransitService.refreshUpcoming(shifts: shifts)
                 rescheduleNotifications(requestAuthorization: false)
             }
+        }
+    }
+
+    // MARK: - Notification / API test tools
+
+    /// Workplaces that can be train-tested (work station set).
+    private var testableWorkplaces: [Workplace] {
+        workplaces.filter {
+            !$0.workStation.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+    }
+
+    private var selectedTestWorkplace: Workplace? {
+        testableWorkplaces.first { $0.id.uuidString == testWorkplaceID }
+            ?? testableWorkplaces.first
+    }
+
+    private var lastFetch: TransitService.LastFetch? {
+        try? JSONDecoder().decode(TransitService.LastFetch.self,
+                                  from: lastFetchData)
+    }
+
+    @ViewBuilder
+    private var notificationTestRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L.t("Test notifications & train API",
+                     "নোটিফিকেশন ও ট্রেন API টেস্ট"))
+                .font(.subheadline.weight(.semibold))
+
+            // API status line: last Routes API fetch, ok or reason.
+            if let lastFetch {
+                Label {
+                    Text(L.t("Last train check \(Self.testTime(lastFetch.date)): ",
+                             "শেষ ট্রেন চেক \(Self.testTime(lastFetch.date)): ")
+                         + lastFetch.message)
+                        .font(.caption)
+                        .foregroundStyle(lastFetch.success ? .secondary : DS.danger)
+                } icon: {
+                    Image(systemName: lastFetch.success
+                          ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(lastFetch.success ? DS.accentDark : DS.danger)
+                }
+            } else {
+                Text(L.t("Train API not checked yet — tap Test train alert.",
+                         "ট্রেন API এখনো চেক হয়নি — Test train alert চাপো।"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            if testableWorkplaces.count > 1 {
+                Picker(L.t("Test workplace", "টেস্টের কাজের জায়গা"),
+                       selection: $testWorkplaceID) {
+                    ForEach(testableWorkplaces) { place in
+                        Text("\(place.name) · \(place.workStation)")
+                            .tag(place.id.uuidString)
+                    }
+                }
+                .onAppear {
+                    if testWorkplaceID.isEmpty,
+                       let first = testableWorkplaces.first {
+                        testWorkplaceID = first.id.uuidString
+                    }
+                }
+            }
+
+            Button {
+                testTrainAlert()
+            } label: {
+                HStack {
+                    Label(L.t("Test train alert", "ট্রেন অ্যালার্ট টেস্ট"),
+                          systemImage: "tram.fill")
+                    if testingTrain {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(testingTrain)
+            if let trainTestResult {
+                Text(trainTestResult.text)
+                    .font(.caption)
+                    .foregroundStyle(trainTestResult.success ? .secondary : DS.danger)
+            }
+
+            Button {
+                testReminder()
+            } label: {
+                Label(L.t("Test reminder", "রিমাইন্ডার টেস্ট"),
+                      systemImage: "bell.badge")
+            }
+            if let reminderTestResult {
+                Text(reminderTestResult)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private static func testTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// Call the Routes API right now for home -> selected workplace
+    /// (next shift there, else arrive in 2 hours), show the exact
+    /// train or the plain error, and on success fire the same
+    /// leave-home notification in 10 seconds.
+    private func testTrainAlert() {
+        let home = homeStation.trimmingCharacters(in: .whitespaces)
+        guard !home.isEmpty else {
+            trainTestResult = (false, L.t(
+                "Set your home station above first.",
+                "আগে উপরে বাসার স্টেশন বসাও।"))
+            return
+        }
+        guard let workplace = selectedTestWorkplace else {
+            trainTestResult = (false, L.t(
+                "No workplace has a work station yet — set one in Workplaces.",
+                "কোনো কাজের জায়গায় স্টেশন বসানো নেই — Workplaces-এ বসাও।"))
+            return
+        }
+        let now = Date()
+        let nextShift = shifts.first {
+            $0.workplace?.id == workplace.id && !$0.isPaidLeave
+                && $0.start > now.addingTimeInterval(30 * 60)
+        }
+        let arrival = nextShift?.start ?? now.addingTimeInterval(2 * 3600)
+        let workStation = workplace.workStation
+            .trimmingCharacters(in: .whitespaces)
+        let buffer = max(0, workplace.bufferMinutes)
+        let workplaceName = workplace.name
+
+        testingTrain = true
+        trainTestResult = nil
+        Task {
+            let result = await TransitService.testRoute(
+                homeStation: home, workStation: workStation,
+                arrival: arrival, bufferMinutes: buffer)
+            testingTrain = false
+            switch result {
+            case .success(let plan):
+                var userInfo: [String: Any] = [:]
+                if let url = ReminderManager.mapsURL(
+                    homeStation: home, workStation: workStation) {
+                    userInfo[ReminderManager.mapsURLUserInfoKey] = url.absoluteString
+                }
+                let body = "\(plan.summary) for \(workplaceName)"
+                ReminderManager.scheduleTestNotification(
+                    id: "train", title: "Leave home soon (test)",
+                    body: body, delaySeconds: 10,
+                    userInfo: userInfo) { delivered in
+                    trainTestResult = (true, L.t(
+                        "✓ \(body), arrive \(TransitService.hhmm(plan.arrival)). "
+                            + (delivered
+                               ? "Test notification coming in 10 seconds."
+                               : "But notifications are off for Arubaito — turn them on in iOS Settings."),
+                        "✓ \(body), পৌঁছাবে \(TransitService.hhmm(plan.arrival))। "
+                            + (delivered
+                               ? "১০ সেকেন্ডে টেস্ট নোটিফিকেশন আসবে।"
+                               : "কিন্তু Arubaito-র নোটিফিকেশন বন্ধ — iOS Settings থেকে চালু করো।")))
+                }
+            case .failure(let error):
+                trainTestResult = (false, "✗ " + error.message)
+            }
+        }
+    }
+
+    /// Fire a work-day-reminder-style notification in 5 seconds,
+    /// using the next real shift when there is one.
+    private func testReminder() {
+        let now = Date()
+        let body: String
+        if let next = shifts.first(where: { $0.end > now && !$0.isPaidLeave }) {
+            body = "Work today: \(next.displayName) "
+                + "\(TransitService.hhmm(next.start))-\(TransitService.hhmm(next.end))"
+        } else {
+            body = "Work today: Konbini 17:00-22:00 (test)"
+        }
+        ReminderManager.scheduleTestNotification(
+            id: "reminder", title: "Work today (test)",
+            body: body, delaySeconds: 5) { delivered in
+            reminderTestResult = delivered
+                ? L.t("Test reminder coming in 5 seconds.",
+                      "৫ সেকেন্ডে টেস্ট রিমাইন্ডার আসবে।")
+                : L.t("Notifications are off for Arubaito — turn them on in iOS Settings.",
+                      "Arubaito-র নোটিফিকেশন বন্ধ — iOS Settings থেকে চালু করো।")
         }
     }
 
