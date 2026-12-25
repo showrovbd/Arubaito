@@ -25,10 +25,45 @@ struct SettingsView: View {
     @State private var goalText = ""
     @State private var showingCalculator = false
     @State private var showingOnboarding = false
+    @State private var showingFavorites = false
+    @State private var showingRecurring = false
 
     var body: some View {
         NavigationStack {
             Form {
+                Section(L.t("Work", "কাজ")) {
+                    NavigationLink {
+                        WorkplacesView()
+                    } label: {
+                        Label(L.t("Workplaces", "কাজের জায়গা"), systemImage: "building.2")
+                    }
+                    Button {
+                        showingFavorites = true
+                    } label: {
+                        Label(L.t("Favorite shifts", "পছন্দের শিফট"), systemImage: "star")
+                    }
+                    Button {
+                        showingRecurring = true
+                    } label: {
+                        Label(L.t("Recurring shifts", "নিয়মিত শিফট"), systemImage: "repeat")
+                    }
+                    NavigationLink {
+                        ShiftListView()
+                    } label: {
+                        Label(L.t("Shift list", "শিফটের তালিকা"), systemImage: "list.bullet.rectangle")
+                    }
+                    NavigationLink {
+                        HoursSummaryView()
+                    } label: {
+                        Label(L.t("Work hours", "কাজের ঘণ্টা"), systemImage: "clock.badge.checkmark")
+                    }
+                    Button {
+                        showingCalculator = true
+                    } label: {
+                        Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
+                    }
+                }
+
                 Section(L.t("Language", "ভাষা")) {
                     Picker(L.t("Language", "ভাষা"), selection: $language) {
                         Text("English").tag("en")
@@ -161,9 +196,15 @@ struct SettingsView: View {
                     }
                 }
             }
-            .navigationTitle(L.t("Settings", "সেটিংস"))
+            .navigationTitle(L.t("Menu", "মেনু"))
             .sheet(isPresented: $showingCalculator) {
                 CalculatorView()
+            }
+            .sheet(isPresented: $showingFavorites) {
+                QuickAddView(day: Date())
+            }
+            .sheet(isPresented: $showingRecurring) {
+                RecurringShiftView()
             }
             .fullScreenCover(isPresented: $showingOnboarding) {
                 OnboardingView()
