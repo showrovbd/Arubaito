@@ -137,10 +137,11 @@ final class Workplace {
     }
 
     /// Palette offered in the workplace editor.
+    /// Muted, desaturated tones that sit quietly on light glass.
     static let palette: [String] = [
-        "#FF6B6B", "#FF9F43", "#FECA57", "#1DD1A1", "#10AC84",
-        "#48DBFB", "#2E86DE", "#5F27CD", "#FF9FF3", "#F368E0",
-        "#8395A7", "#222F3E"
+        "#B5838D", "#C4A484", "#A8B5A0", "#8FA6B8", "#7D8597",
+        "#9B8EA6", "#B7B7A4", "#6B705C", "#A26769", "#5E6B7A",
+        "#8A817C", "#3E3E3E"
     ]
 }
 
