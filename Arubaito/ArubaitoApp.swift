@@ -18,16 +18,8 @@ struct ArubaitoApp: App {
         nav.titleTextAttributes = [.font: rounded(17, .semibold)]
         UINavigationBar.appearance().standardAppearance = nav
         UINavigationBar.appearance().scrollEdgeAppearance = nav
-        let tab = UITabBarAppearance()
-        tab.configureWithDefaultBackground()
-        let item = UITabBarItemAppearance()
-        item.normal.titleTextAttributes = [.font: rounded(11, .medium)]
-        item.selected.titleTextAttributes = [.font: rounded(11, .semibold)]
-        tab.stackedLayoutAppearance = item
-        tab.inlineLayoutAppearance = item
-        tab.compactInlineLayoutAppearance = item
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
+        // No UITabBar appearance: ContentView draws its own floating
+        // pill tab bar.
     }
 
     var body: some Scene {
@@ -61,14 +53,16 @@ enum SettingsKey {
     static let language = "settings.language" // "en" (default) | "bn"
 }
 
-/// Minimal accent themes: one muted flat colour, used sparingly
-/// (selected states, primary actions, progress). No gradients.
+/// Minimal accent themes: one flat colour, used sparingly (selected
+/// states, primary actions, progress). `.sunshine` is the reference
+/// look (warm yellow) and the default.
 enum AppTheme: String, CaseIterable, Identifiable {
-    case ink, indigo, slate, sage, clay
+    case sunshine, ink, indigo, slate, sage, clay
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var color: Color {
         switch self {
+        case .sunshine: return Color(hex: "#F2C200") // text-safe yellow
         case .ink:
             return Color(UIColor { trait in
                 trait.userInterfaceStyle == .dark
@@ -81,27 +75,66 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .clay: return Color(hex: "#B07A5B")   // muted clay
         }
     }
+    /// Tint for controls/links: sunshine goes a step darker so tinted
+    /// text stays readable on white/lavender.
+    var tintColor: Color {
+        self == .sunshine ? Color(hex: "#D9A400") : color
+    }
     static func current(_ raw: String) -> AppTheme {
-        // Older stored values (teal/orange/pink/green/blue) fall back to indigo.
-        AppTheme(rawValue: raw) ?? .indigo
+        // Legacy installs stored "indigo" (the old default): map it to
+        // sunshine so they pick up the reference look. Unknown older
+        // values (teal/orange/pink/green/blue) also fall back to sunshine.
+        if raw == AppTheme.indigo.rawValue { return .sunshine }
+        return AppTheme(rawValue: raw) ?? .sunshine
     }
 }
 
-/// Design tokens: light-first, neutral, glass-friendly.
+/// Design tokens, matching the reference app: warm yellow header,
+/// white cards on a light lavender-gray page, black text.
+/// Light-first with near-black dark variants.
 enum DS {
-    /// Soft off-white page wash (near-black in dark mode).
-    static var pageBackground: Color {
+    /// Dynamic colour from light/dark hex values.
+    private static func dynamic(light: String, dark: String) -> Color {
         Color(UIColor { trait in
-            trait.userInterfaceStyle == .dark
-                ? UIColor(red: 0.05, green: 0.05, blue: 0.06, alpha: 1)
-                : UIColor(red: 0.965, green: 0.968, blue: 0.978, alpha: 1)
+            UIColor(Color(hex: trait.userInterfaceStyle == .dark ? dark : light))
         })
     }
+
+    /// Light lavender-gray page / sheet wash (near-black in dark mode).
+    static var pageBackground: Color { dynamic(light: "#F3F1F8", dark: "#0B0B0F") }
+    /// Sheet background — same lavender-gray as the page.
+    static var sheetBackground: Color { pageBackground }
+    /// Flat white card fill (dark: #1C1C1E).
+    static var cardBackground: Color { dynamic(light: "#FFFFFF", dark: "#1C1C1E") }
+
+    /// Brand yellow for fills (selected pill, primary buttons).
+    static let accent = Color(hex: "#FFD21F")
+    /// Text/icon colour on top of `accent`.
+    static let accentInk = Color.black
+    /// Darker yellow, readable as text/icon on light backgrounds.
+    static let accentDark = Color(hex: "#D9A400")
+
+    /// Warm yellow header, fading to pale yellow/lavender.
+    static let headerTop = Color(hex: "#FFDE45")
+    static let headerBottom = Color(hex: "#FFF3B0")
+    static var headerGradient: LinearGradient {
+        LinearGradient(colors: [headerTop, headerBottom],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    /// Calendar semantics.
+    static let sunday = Color(hex: "#E5484D")
+    static let saturday = Color(hex: "#C99200")
+    /// Pale yellow fill behind today.
+    static var todayFill: Color { dynamic(light: "#FFF0B3", dark: "#4A3F14") }
+    /// Paler yellow fill behind the selected day.
+    static var selectedFill: Color { dynamic(light: "#FFF7D6", dark: "#3A3319") }
+
     /// Hairline border for cards and glass surfaces.
     static var hairline: Color { Color.primary.opacity(0.08) }
-    /// Muted warning colours (semantic use only).
-    static let warning = Color(hex: "#C08A3E")
-    static let danger = Color(hex: "#C05B4D")
+    /// Semantic colours (aligned with the calendar palette).
+    static let warning = Color(hex: "#C99200")
+    static let danger = Color(hex: "#E5484D")
 }
 
 enum CalendarDisplayMode: String, CaseIterable, Identifiable {
