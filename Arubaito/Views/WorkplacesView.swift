@@ -13,9 +13,9 @@ struct WorkplacesView: View {
             Group {
                 if workplaces.isEmpty {
                     ContentUnavailableView(
-                        "No workplaces yet",
+                        L.t("No workplaces yet", "এখনো কোনো কাজের জায়গা নেই"),
                         systemImage: "building.2",
-                        description: Text("Add the places you work — convenience store, restaurant, warehouse — with their hourly wage.")
+                        description: Text("Add the places you work — convenience store, restaurant, warehouse — with hourly, daily or monthly pay.")
                     )
                 } else {
                     ScrollView {
@@ -29,7 +29,7 @@ struct WorkplacesView: View {
                                     Button(role: .destructive) {
                                         modelContext.delete(place)
                                     } label: {
-                                        Label("Delete workplace", systemImage: "trash")
+                                        Label(L.t("Delete workplace", "কাজের জায়গা মুছো"), systemImage: "trash")
                                     }
                                 }
                             }
@@ -39,13 +39,13 @@ struct WorkplacesView: View {
                     .background(Color(.systemGroupedBackground))
                 }
             }
-            .navigationTitle("Workplaces")
+            .navigationTitle(L.t("Workplaces", "কাজের জায়গা"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: {
                         Image(systemName: "plus.circle.fill").font(.title3)
                     }
-                    .accessibilityLabel("Add workplace")
+                    .accessibilityLabel(L.t("Add workplace", "কাজের জায়গা যোগ করো"))
                 }
             }
             .sheet(isPresented: $adding) {
@@ -60,6 +60,7 @@ struct WorkplacesView: View {
     private func workplaceCard(_ place: Workplace) -> some View {
         let totalPay = place.shifts.reduce(0) { $0 + $1.pay }
         let totalHours = place.shifts.reduce(0) { $0 + $1.paidHours }
+        let next = PaydayCalculator.nextPayday(for: place)
         return Card {
             HStack(spacing: 14) {
                 ZStack {
@@ -72,12 +73,16 @@ struct WorkplacesView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(place.name)
                         .font(.headline)
-                    Text("\(MoneyFormatter.string(place.hourlyWage, symbol: currencySymbol))/h\(place.nightPremiumEnabled ? " · night +25%" : "")")
+                    Text("\(MoneyFormatter.string(place.baseAmount, symbol: currencySymbol))\(place.payType.suffix) · \(place.payType.title)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("\(place.shifts.count) shifts · \(MoneyFormatter.hours(totalHours)) · \(MoneyFormatter.string(totalPay, symbol: currencySymbol)) total")
+                    Text("\(place.shifts.count) shifts · \(MoneyFormatter.hours(totalHours)) · \(MoneyFormatter.string(totalPay, symbol: currencySymbol)) shift pay")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Label("Next payday \(next.payday.formatted(.dateTime.month(.abbreviated).day()))",
+                          systemImage: "banknote")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -97,41 +102,144 @@ struct WorkplaceEditorView: View {
     private let onCreate: ((Workplace) -> Void)?
 
     @State private var name: String
-    @State private var wageText: String
+    @State private var payType: PayType
+    @State private var amountText: String
     @State private var colorHex: String
+    @State private var closingDay: Int
+    @State private var payMonthOffset: Int
+    @State private var payday: Int
+    @State private var holidayAdjustment: HolidayAdjustment
+    @State private var transportShiftText: String
+    @State private var transportMonthText: String
     @State private var nightPremium: Bool
+    @State private var nightRateText: String
+    @State private var overtimeEnabled: Bool
+    @State private var overtimeRateText: String
+    @State private var holidayPremiumEnabled: Bool
+    @State private var holidayRateText: String
+    @State private var calcUnit: Int
+    @State private var rounding: SubYenRounding
     @State private var showingDeleteConfirm = false
+    @State private var newRateAmount = ""
+    @State private var newRateDate = Date()
+    @State private var newDeductionName = ""
+    @State private var newDeductionAmount = ""
 
     init(workplace: Workplace? = nil, onCreate: ((Workplace) -> Void)? = nil) {
         existing = workplace
         self.onCreate = onCreate
         _name = State(initialValue: workplace?.name ?? "")
-        _wageText = State(initialValue: workplace.map { String(Int($0.hourlyWage)) } ?? "1200")
+        _payType = State(initialValue: workplace?.payType ?? .hourly)
+        _amountText = State(initialValue: workplace.map { String(Int($0.baseAmount)) } ?? "1200")
         _colorHex = State(initialValue: workplace?.colorHex ?? Workplace.palette[6])
+        _closingDay = State(initialValue: workplace?.closingDay ?? 0)
+        _payMonthOffset = State(initialValue: workplace?.payMonthOffset ?? 1)
+        _payday = State(initialValue: workplace?.payday ?? 0)
+        _holidayAdjustment = State(initialValue: workplace?.holidayAdjustment ?? .previous)
+        _transportShiftText = State(initialValue: Self.text(workplace?.transportPerShift))
+        _transportMonthText = State(initialValue: Self.text(workplace?.transportPerMonth))
         _nightPremium = State(initialValue: workplace?.nightPremiumEnabled ?? true)
+        _nightRateText = State(initialValue: String(Int(((workplace?.nightPremiumRate ?? 0.25) * 100).rounded())))
+        _overtimeEnabled = State(initialValue: workplace?.overtimeEnabled ?? true)
+        _overtimeRateText = State(initialValue: String(Int(((workplace?.overtimeRate ?? 0.25) * 100).rounded())))
+        _holidayPremiumEnabled = State(initialValue: workplace?.holidayPremiumEnabled ?? true)
+        _holidayRateText = State(initialValue: String(Int(((workplace?.holidayPremiumRate ?? 0.35) * 100).rounded())))
+        _calcUnit = State(initialValue: workplace?.calcUnitMinutes ?? 1)
+        _rounding = State(initialValue: workplace?.rounding ?? .round)
     }
 
-    private var wage: Double { Double(wageText) ?? 0 }
-    private var isValid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && wage > 0 }
+    private static func text(_ value: Double?) -> String {
+        guard let value, value != 0 else { return "" }
+        return String(Int(value))
+    }
+
+    private var amount: Double { Double(amountText) ?? 0 }
+    private var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && amount > 0
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Workplace") {
+                Section(L.t("Workplace", "কাজের জায়গা")) {
                     TextField("Name (e.g. FamilyMart)", text: $name)
-                    HStack {
-                        Text("Hourly wage")
-                        Spacer()
-                        Text(currencySymbol).foregroundStyle(.secondary)
-                        TextField("1200", text: $wageText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 90)
+                    Picker(L.t("Pay type", "বেতনের ধরন"), selection: $payType) {
+                        ForEach(PayType.allCases) { type in
+                            Text(type.title).tag(type)
+                        }
                     }
-                    Toggle("Night premium +25% (22:00–05:00)", isOn: $nightPremium)
+                    .pickerStyle(.segmented)
+                    amountRow(title: payType == .hourly ? L.t("Hourly wage", "ঘণ্টার বেতন")
+                              : payType == .daily ? L.t("Daily wage", "দিনের বেতন") : L.t("Monthly salary", "মাসের বেতন"),
+                              text: $amountText)
                 }
 
-                Section("Colour") {
+                Section {
+                    dayPicker(title: "Closing day (締め日)", value: $closingDay)
+                    Picker(L.t("Pay month", "বেতনের মাস"), selection: $payMonthOffset) {
+                        Text(L.t("Same month", "একই মাসে")).tag(0)
+                        Text(L.t("Next month", "পরের মাসে")).tag(1)
+                        Text(L.t("Month after next", "তার পরের মাসে")).tag(2)
+                    }
+                    dayPicker(title: L.t("Payday", "বেতনের দিন"), value: $payday)
+                    Picker(L.t("If payday is a holiday", "বেতনের দিন ছুটি হলে"), selection: $holidayAdjustment) {
+                        ForEach(HolidayAdjustment.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    if let existing {
+                        let info = PaydayCalculator.nextPayday(for: existing)
+                        Label(PaydayCalculator.describe(info, symbol: currencySymbol),
+                              systemImage: "banknote")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text(L.t("Pay schedule", "বেতনের তারিখ"))
+                } footer: {
+                    Text("Example: closing month-end, pay next month-end = December work is paid at the end of January.")
+                }
+
+                Section(L.t("Transport allowance", "যাতায়াত ভাতা")) {
+                    amountRow(title: L.t("Per shift", "প্রতি শিফটে"), text: $transportShiftText)
+                    amountRow(title: L.t("Per month", "প্রতি মাসে"), text: $transportMonthText)
+                }
+
+                Section(L.t("Premiums", "বাড়তি হার")) {
+                    Toggle("Night +\(nightRateText)% (22:00–05:00)", isOn: $nightPremium)
+                    if nightPremium {
+                        percentRow(title: "Night rate", text: $nightRateText)
+                    }
+                    Toggle("Overtime +\(overtimeRateText)% (over 8h/day)", isOn: $overtimeEnabled)
+                    if overtimeEnabled {
+                        percentRow(title: "Overtime rate", text: $overtimeRateText)
+                    }
+                    Toggle("Holiday +\(holidayRateText)%", isOn: $holidayPremiumEnabled)
+                    if holidayPremiumEnabled {
+                        percentRow(title: "Holiday rate", text: $holidayRateText)
+                    }
+                }
+
+                Section(L.t("Calculation", "হিসাবের নিয়ম")) {
+                    Picker(L.t("Calculation unit", "হিসাবের একক"), selection: $calcUnit) {
+                        Text("1 min").tag(1)
+                        Text("5 min").tag(5)
+                        Text("10 min").tag(10)
+                        Text("15 min").tag(15)
+                    }
+                    Picker(L.t("Sub-yen rounding", "ইয়েনের ভগ্নাংশ"), selection: $rounding) {
+                        ForEach(SubYenRounding.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                }
+
+                if let existing {
+                    raiseHistorySection(existing)
+                    deductionsSection(existing)
+                }
+
+                Section(L.t("Colour", "রঙ")) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
                         ForEach(Workplace.palette, id: \.self) { hex in
                             Button {
@@ -153,8 +261,7 @@ struct WorkplaceEditorView: View {
                         }
                     }
                     .padding(.vertical, 4)
-
-                    ColorPicker("Custom colour", selection: Binding(
+                    ColorPicker(L.t("Custom colour", "নিজের রঙ"), selection: Binding(
                         get: { Color(hex: colorHex) },
                         set: { colorHex = $0.hexString }
                     ))
@@ -165,48 +272,182 @@ struct WorkplaceEditorView: View {
                         Button(role: .destructive) {
                             showingDeleteConfirm = true
                         } label: {
-                            Label("Delete workplace", systemImage: "trash")
+                            Label(L.t("Delete workplace", "কাজের জায়গা মুছো"), systemImage: "trash")
                         }
                     } footer: {
                         Text("Shifts keep their times but lose this workplace and its pay.")
                     }
                 }
             }
-            .navigationTitle(existing == nil ? "New Workplace" : "Edit Workplace")
+            .navigationTitle(existing == nil ? L.t("New Workplace", "নতুন কাজের জায়গা") : L.t("Edit Workplace", "কাজের জায়গা বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
+                    Button(L.t("Save", "সেভ করো")) { save() }
                         .fontWeight(.semibold)
                         .disabled(!isValid)
                 }
             }
             .confirmationDialog("Delete this workplace?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
+                Button(L.t("Delete", "মুছো"), role: .destructive) {
                     if let existing { modelContext.delete(existing) }
                     dismiss()
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
             }
+        }
+    }
+
+    @ViewBuilder
+    private func raiseHistorySection(_ place: Workplace) -> some View {
+        Section {
+            if place.wageRates.isEmpty {
+                Text("No raises recorded. Shifts use the wage above.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(place.wageRates.sorted { $0.effectiveFrom > $1.effectiveFrom }) { rate in
+                HStack {
+                    Text(MoneyFormatter.string(rate.amount, symbol: currencySymbol) + "/h")
+                    Spacer()
+                    Text("from \(rate.effectiveFrom.formatted(.dateTime.year().month(.abbreviated).day()))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        modelContext.delete(rate)
+                    } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
+                }
+            }
+            HStack {
+                TextField("New wage", text: $newRateAmount)
+                    .keyboardType(.numberPad)
+                DatePicker("", selection: $newRateDate, displayedComponents: .date)
+                    .labelsHidden()
+                Button(L.t("Add", "যোগ করো")) {
+                    guard let value = Double(newRateAmount), value > 0 else { return }
+                    let rate = WageRate(amount: value, effectiveFrom: newRateDate, workplace: place)
+                    modelContext.insert(rate)
+                    newRateAmount = ""
+                }
+                .disabled((Double(newRateAmount) ?? 0) <= 0)
+            }
+        } header: {
+            Text(L.t("Raise history", "বেতন বাড়ার হিসাব"))
+        } footer: {
+            Text("Each shift uses the wage in effect on its date.")
+        }
+    }
+
+    @ViewBuilder
+    private func deductionsSection(_ place: Workplace) -> some View {
+        Section {
+            if place.deductions.isEmpty {
+                Text("No monthly deductions (天引き).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(place.deductions) { deduction in
+                HStack {
+                    Text(deduction.name)
+                    Spacer()
+                    Text("−" + MoneyFormatter.string(deduction.amount, symbol: currencySymbol))
+                        .foregroundStyle(.secondary)
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        modelContext.delete(deduction)
+                    } label: { Label(L.t("Delete", "মুছো"), systemImage: "trash") }
+                }
+            }
+            HStack {
+                TextField("Name (uniform, meals…)", text: $newDeductionName)
+                TextField(L.t("Amount", "টাকা"), text: $newDeductionAmount)
+                    .keyboardType(.numberPad)
+                    .frame(width: 80)
+                Button(L.t("Add", "যোগ করো")) {
+                    guard let value = Double(newDeductionAmount), value > 0,
+                          !newDeductionName.isEmpty else { return }
+                    let deduction = Deduction(name: newDeductionName, amount: value, workplace: place)
+                    modelContext.insert(deduction)
+                    newDeductionName = ""
+                    newDeductionAmount = ""
+                }
+                .disabled((Double(newDeductionAmount) ?? 0) <= 0 || newDeductionName.isEmpty)
+            }
+        } header: {
+            Text(L.t("Monthly deductions", "মাসে কাটা টাকা"))
+        } footer: {
+            Text("Subtracted from the monthly total in Salary.")
+        }
+    }
+
+    private func dayPicker(title: String, value: Binding<Int>) -> some View {
+        Picker(title, selection: value) {
+            Text("Month-end").tag(0)
+            ForEach(1...28, id: \.self) { day in
+                Text("\(day)").tag(day)
+            }
+        }
+    }
+
+    private func amountRow(title: String, text: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(currencySymbol).foregroundStyle(.secondary)
+            TextField("0", text: text)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 100)
+        }
+    }
+
+    private func percentRow(title: String, text: Binding<String>) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            TextField("25", text: text)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 60)
+            Text("%").foregroundStyle(.secondary)
         }
     }
 
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let place: Workplace
         if let existing {
-            existing.name = trimmed
-            existing.hourlyWage = wage
-            existing.colorHex = colorHex
-            existing.nightPremiumEnabled = nightPremium
+            place = existing
         } else {
-            let place = Workplace(name: trimmed, hourlyWage: wage,
-                                  colorHex: colorHex, nightPremiumEnabled: nightPremium)
+            place = Workplace(name: trimmed, hourlyWage: 0, colorHex: colorHex)
             modelContext.insert(place)
-            onCreate?(place)
         }
+        place.name = trimmed
+        place.payTypeRaw = payType.rawValue
+        switch payType {
+        case .hourly: place.hourlyWage = amount
+        case .daily: place.dailyWage = amount
+        case .monthly: place.monthlyWage = amount
+        }
+        place.colorHex = colorHex
+        place.closingDay = closingDay
+        place.payMonthOffset = payMonthOffset
+        place.payday = payday
+        place.holidayAdjustmentRaw = holidayAdjustment.rawValue
+        place.transportPerShift = Double(transportShiftText) ?? 0
+        place.transportPerMonth = Double(transportMonthText) ?? 0
+        place.nightPremiumEnabled = nightPremium
+        place.nightPremiumRate = (Double(nightRateText) ?? 25) / 100
+        place.overtimeEnabled = overtimeEnabled
+        place.overtimeRate = (Double(overtimeRateText) ?? 25) / 100
+        place.holidayPremiumEnabled = holidayPremiumEnabled
+        place.holidayPremiumRate = (Double(holidayRateText) ?? 35) / 100
+        place.calcUnitMinutes = calcUnit
+        place.roundingRaw = rounding.rawValue
+        if existing == nil { onCreate?(place) }
         dismiss()
     }
 }
