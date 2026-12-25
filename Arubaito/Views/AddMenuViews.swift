@@ -195,7 +195,7 @@ struct DayEntryEditorView: View {
     @State private var hasTime = false
     @State private var start: Date
     @State private var end: Date
-    @State private var colorHex = "#48DBFB"
+    @State private var colorHex = "#8FA6B8"
 
     init(kind: DayEntryKind, initialDate: Date) {
         self.kind = kind
@@ -298,7 +298,7 @@ struct QuickAddView: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: "star.fill").foregroundStyle(.yellow)
+                                Image(systemName: "star.fill").foregroundStyle(.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(favorite.name).font(.subheadline.weight(.semibold))
                                     Text("\(favorite.workplace?.name ?? "No workplace") · \(favorite.timeText)")
@@ -335,7 +335,7 @@ struct QuickAddView: View {
                                 savingFavoriteFrom = shift
                             } label: {
                                 Image(systemName: "star")
-                                    .foregroundStyle(.yellow)
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(L.t("Save as favorite", "পছন্দে সেভ করো"))
