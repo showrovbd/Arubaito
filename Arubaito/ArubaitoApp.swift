@@ -51,6 +51,7 @@ enum SettingsKey {
     static let showWorkedSplit = "settings.showWorkedSplit"
     static let onboardingDone = "settings.onboardingDone"
     static let language = "settings.language" // "en" (default) | "bn"
+    static let duplicateCleanupVersion = "maintenance.duplicateCleanupVersion"
 }
 
 /// Minimal accent themes: one flat colour, used sparingly (selected
