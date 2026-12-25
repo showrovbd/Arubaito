@@ -1,5 +1,33 @@
 import Foundation
 import SwiftData
+import SwiftUI
+
+enum ShiftLabel: String, CaseIterable, Identifiable {
+    case none, early, mid, late, night, help, training
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return L.t("None", "নেই")
+        case .early: return L.t("Early", "সকালের")
+        case .mid: return L.t("Mid", "মাঝের")
+        case .late: return L.t("Late", "বিকালের")
+        case .night: return L.t("Night", "রাতের")
+        case .help: return L.t("Help", "হেল্প")
+        case .training: return L.t("Training", "ট্রেনিং")
+        }
+    }
+    var color: Color {
+        switch self {
+        case .none: return .gray
+        case .early: return .orange
+        case .mid: return .teal
+        case .late: return .indigo
+        case .night: return .purple
+        case .help: return .pink
+        case .training: return .green
+        }
+    }
+}
 
 @Model
 final class Shift {
@@ -12,6 +40,17 @@ final class Shift {
     var memo: String
     var workplace: Workplace?
 
+    // Additions (defaulted for migration safety)
+    var isPaidLeave: Bool = false
+    /// Per-shift allowance (+) or deduction (−), in yen.
+    var adjustmentAmount: Double = 0
+    var manualPayEnabled: Bool = false
+    var manualPay: Double = 0
+    var labelRaw: String = ShiftLabel.none.rawValue
+    /// Spot baito (no workplace): free-text name + flat amount.
+    var spotName: String = ""
+    var spotAmount: Double = 0
+
     init(start: Date, end: Date, breakMinutes: Int = 0, memo: String = "", workplace: Workplace? = nil) {
         self.id = UUID()
         self.start = start
@@ -20,6 +59,8 @@ final class Shift {
         self.memo = memo
         self.workplace = workplace
     }
+
+    var label: ShiftLabel { ShiftLabel(rawValue: labelRaw) ?? .none }
 
     /// Gross duration in minutes.
     var durationMinutes: Int {
@@ -37,13 +78,26 @@ final class Shift {
         !Calendar.current.isDate(start, inSameDayAs: end)
     }
 
-    /// Pay for this shift using its workplace's wage and night-premium setting.
+    var displayName: String {
+        if let workplace { return workplace.name }
+        return spotName.isEmpty ? "Spot shift" : spotName
+    }
+
+    var displayColor: Color {
+        if label != .none { return label.color }
+        return workplace?.color ?? .gray
+    }
+
+    /// Pay for this shift alone. Monthly-salary workplaces contribute their
+    /// salary once per month in `PayEngine` totals, so a single shift is 0
+    /// here (plus any per-shift adjustment / transport).
     var pay: Double {
-        guard let workplace else { return 0 }
-        return WageCalculator.pay(
-            start: start, end: end, breakMinutes: breakMinutes,
-            hourlyWage: workplace.hourlyWage,
-            nightPremium: workplace.nightPremiumEnabled
-        )
+        if manualPayEnabled {
+            return manualPay + adjustmentAmount
+        }
+        guard let workplace else {
+            return spotAmount + adjustmentAmount
+        }
+        return WageCalculator.shiftPay(shift: self, workplace: workplace) + adjustmentAmount
     }
 }
