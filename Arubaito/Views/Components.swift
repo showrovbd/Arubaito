@@ -1,17 +1,71 @@
 import SwiftUI
 
-/// Soft card used across the app.
+/// Type system: SF Pro Rounded for headings/figures (friendly, matches
+/// Liquid Glass), SF Pro for body, monospaced digits for money/time.
+/// Bengali falls back to the system Bengali font automatically.
+enum DSFont {
+    static let largeTitle = Font.system(size: 30, weight: .bold, design: .rounded)
+    static let title = Font.system(size: 24, weight: .bold, design: .rounded)
+    static let figure = Font.system(size: 34, weight: .bold, design: .rounded)
+    static let heading = Font.system(size: 20, weight: .bold, design: .rounded)
+    static let section = Font.system(size: 17, weight: .semibold, design: .rounded)
+    static let body = Font.system(size: 16)
+    static let caption = Font.system(size: 12)
+}
+
+/// Liquid Glass surface: real `.glassEffect` on iOS 26 (when built with
+/// Xcode 26+), translucent material fallback on earlier systems.
+struct GlassSurface: ViewModifier {
+    var cornerRadius: CGFloat = 20
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular,
+                                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.white.opacity(0.35))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(Color.white.opacity(0.5), lineWidth: 0.75)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(DS.hairline, lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
+    }
+}
+
+extension View {
+    func glassSurface(cornerRadius: CGFloat = 20) -> some View {
+        modifier(GlassSurface(cornerRadius: cornerRadius))
+    }
+}
+
+/// Light glass card used across the app.
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
-                    .shadow(color: .black.opacity(0.05), radius: 10, y: 4)
-            )
+            .glassSurface(cornerRadius: 20)
     }
 }
 
@@ -20,7 +74,7 @@ struct StatBlock: View {
     let icon: String
     let value: String
     let label: String
-    var tint: Color = .accentColor
+    var tint: Color = .secondary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -28,7 +82,7 @@ struct StatBlock: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(tint)
             Text(value)
-                .font(.title3.weight(.bold))
+                .font(DSFont.heading).monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(label)
@@ -48,7 +102,7 @@ struct ProgressRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(tint.opacity(0.18), lineWidth: lineWidth)
+                .stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: min(progress, 1))
                 .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
@@ -103,9 +157,9 @@ struct SectionTitle: View {
         HStack(spacing: 6) {
             if let icon {
                 Image(systemName: icon)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.secondary)
             }
-            Text(title).font(.headline)
+            Text(title).font(DSFont.section)
             Spacer()
         }
     }
