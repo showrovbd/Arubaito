@@ -46,7 +46,7 @@ struct SettingsView: View {
                                 Haptics.selection()
                             } label: {
                                 ZStack {
-                                    Circle().fill(theme.color.gradient)
+                                    Circle().fill(theme.color)
                                         .frame(width: 40, height: 40)
                                     if themeRaw == theme.rawValue {
                                         Image(systemName: "checkmark")
