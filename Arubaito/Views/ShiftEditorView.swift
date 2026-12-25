@@ -1,14 +1,16 @@
 import SwiftUI
 import SwiftData
 
-/// Add / edit a shift. Times are picked in 15-minute steps, matching how
-/// Japanese shift schedules are written. If the end time is not after the
-/// start time, the shift is treated as overnight (ends the next day).
+/// Add / edit a shift. Times are picked in 15-minute steps (or tenkey
+/// numeric entry). End not after start = overnight. Supports labels,
+/// paid leave, per-shift adjustment, manual pay override and spot baito.
 struct ShiftEditorView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Workplace.createdAt) private var workplaces: [Workplace]
     @AppStorage(SettingsKey.currencySymbol) private var currencySymbol = "¥"
+    @AppStorage(SettingsKey.tenkeyTimeInput) private var tenkeyTimeInput = false
+    @AppStorage(SettingsKey.spotBaitoEnabled) private var spotBaitoEnabled = true
 
     private let existing: Shift?
 
@@ -20,8 +22,16 @@ struct ShiftEditorView: View {
     @State private var breakMinutes: Int
     @State private var memo: String
     @State private var workplace: Workplace?
+    @State private var label: ShiftLabel
+    @State private var isPaidLeave: Bool
+    @State private var adjustmentText: String
+    @State private var manualPayEnabled: Bool
+    @State private var manualPayText: String
+    @State private var spotName: String
+    @State private var spotAmountText: String
     @State private var showingNewWorkplace = false
     @State private var showingDeleteConfirm = false
+    @State private var savedFavorite = false
 
     init(shift: Shift) {
         existing = shift
@@ -34,6 +44,13 @@ struct ShiftEditorView: View {
         _breakMinutes = State(initialValue: shift.breakMinutes)
         _memo = State(initialValue: shift.memo)
         _workplace = State(initialValue: shift.workplace)
+        _label = State(initialValue: shift.label)
+        _isPaidLeave = State(initialValue: shift.isPaidLeave)
+        _adjustmentText = State(initialValue: shift.adjustmentAmount == 0 ? "" : String(Int(shift.adjustmentAmount)))
+        _manualPayEnabled = State(initialValue: shift.manualPayEnabled)
+        _manualPayText = State(initialValue: shift.manualPay == 0 ? "" : String(Int(shift.manualPay)))
+        _spotName = State(initialValue: shift.spotName)
+        _spotAmountText = State(initialValue: shift.spotAmount == 0 ? "" : String(Int(shift.spotAmount)))
     }
 
     init(initialDate: Date) {
@@ -46,6 +63,13 @@ struct ShiftEditorView: View {
         _breakMinutes = State(initialValue: 0)
         _memo = State(initialValue: "")
         _workplace = State(initialValue: nil)
+        _label = State(initialValue: .none)
+        _isPaidLeave = State(initialValue: false)
+        _adjustmentText = State(initialValue: "")
+        _manualPayEnabled = State(initialValue: false)
+        _manualPayText = State(initialValue: "")
+        _spotName = State(initialValue: "")
+        _spotAmountText = State(initialValue: "")
     }
 
     private static func roundedMinute(_ minute: Int) -> Int {
@@ -64,13 +88,22 @@ struct ShiftEditorView: View {
         return sameDay
     }
 
-    private var isOvernight: Bool { endDate > Calendar.current.startOfDay(for: day).addingTimeInterval(86400 - 1) && !Calendar.current.isDate(startDate, inSameDayAs: endDate) }
+    private var isOvernight: Bool {
+        !Calendar.current.isDate(startDate, inSameDayAs: endDate)
+    }
+
+    private var adjustment: Double { Double(adjustmentText) ?? 0 }
 
     private var previewPay: Double {
-        guard let workplace else { return 0 }
-        return WageCalculator.pay(start: startDate, end: endDate, breakMinutes: breakMinutes,
-                                  hourlyWage: workplace.hourlyWage,
-                                  nightPremium: workplace.nightPremiumEnabled)
+        if manualPayEnabled {
+            return (Double(manualPayText) ?? 0) + adjustment
+        }
+        guard let workplace else {
+            return (Double(spotAmountText) ?? 0) + adjustment
+        }
+        let draft = Shift(start: startDate, end: endDate, breakMinutes: breakMinutes, workplace: workplace)
+        draft.isPaidLeave = isPaidLeave
+        return WageCalculator.shiftPay(shift: draft, workplace: workplace) + adjustment
     }
 
     private var paidHours: Double {
@@ -80,16 +113,16 @@ struct ShiftEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Workplace") {
-                    if workplaces.isEmpty {
+                Section(L.t("Workplace", "কাজের জায়গা")) {
+                    if workplaces.isEmpty && !spotBaitoEnabled {
                         Button {
                             showingNewWorkplace = true
                         } label: {
-                            Label("Create your first workplace", systemImage: "building.2")
+                            Label(L.t("Create your first workplace", "প্রথম কাজের জায়গা বানাও"), systemImage: "building.2")
                         }
                     } else {
-                        Picker("Workplace", selection: $workplace) {
-                            Text("None").tag(Workplace?.none)
+                        Picker(L.t("Workplace", "কাজের জায়গা"), selection: $workplace) {
+                            Text(spotBaitoEnabled ? "None (spot baito)" : L.t("None", "নেই")).tag(Workplace?.none)
                             ForEach(workplaces) { place in
                                 HStack {
                                     Circle().fill(place.color).frame(width: 10, height: 10)
@@ -101,47 +134,88 @@ struct ShiftEditorView: View {
                         Button {
                             showingNewWorkplace = true
                         } label: {
-                            Label("New workplace", systemImage: "plus")
+                            Label(L.t("New workplace", "নতুন কাজের জায়গা"), systemImage: "plus")
+                        }
+                    }
+                    if workplace == nil && spotBaitoEnabled {
+                        TextField(L.t("Spot job name", "স্পট কাজের নাম"), text: $spotName)
+                        amountRow(title: L.t("Spot amount", "স্পট টাকা"), text: $spotAmountText)
+                    }
+                    Picker(L.t("Label", "লেবেল"), selection: $label) {
+                        ForEach(ShiftLabel.allCases) { item in
+                            HStack {
+                                Circle().fill(item.color).frame(width: 10, height: 10)
+                                Text(item.title)
+                            }
+                            .tag(item)
                         }
                     }
                 }
 
-                Section("Schedule") {
-                    DatePicker("Date", selection: $day, displayedComponents: .date)
-                    timePicker(title: "Start", hour: $startHour, minute: $startMinute)
-                    timePicker(title: "End", hour: $endHour, minute: $endMinute)
+                Section(L.t("Schedule", "সময়সূচি")) {
+                    DatePicker(L.t("Date", "তারিখ"), selection: $day, displayedComponents: .date)
+                    if tenkeyTimeInput {
+                        tenkeyRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                        tenkeyRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+                    } else {
+                        TimeRow(title: L.t("Start", "শুরু করো"), hour: $startHour, minute: $startMinute)
+                        TimeRow(title: L.t("End", "শেষ"), hour: $endHour, minute: $endMinute)
+                    }
                     if isOvernight {
-                        Label("Overnight — ends the next day", systemImage: "moon.fill")
+                        Label(L.t("Overnight — ends the next day", "রাতের শিফট — পরের দিন শেষ"), systemImage: "moon.fill")
                             .font(.caption)
                             .foregroundStyle(.indigo)
                     }
                     Stepper("Break: \(breakMinutes) min", value: $breakMinutes, in: 0...240, step: 15)
+                    Toggle("Paid leave (有給)", isOn: $isPaidLeave)
                 }
 
-                Section("Memo") {
-                    TextField("Optional note", text: $memo)
+                Section(L.t("Pay adjustments", "বেতনের বাড়তি/কমতি")) {
+                    amountRow(title: L.t("Allowance / deduction (±)", "ভাতা / কাটা (±)"), text: $adjustmentText, signed: true)
+                    Toggle(L.t("Manual pay override", "নিজে বেতন বসাও"), isOn: $manualPayEnabled)
+                    if manualPayEnabled {
+                        amountRow(title: L.t("Manual pay", "নিজে বসানো বেতন"), text: $manualPayText)
+                    }
+                }
+
+                Section(L.t("Memo", "মেমো")) {
+                    TextField(L.t("Optional note", "চাইলে নোট লেখো"), text: $memo)
                 }
 
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Paid time").font(.caption).foregroundStyle(.secondary)
+                            Text(L.t("Paid time", "বেতনের সময়")).font(.caption).foregroundStyle(.secondary)
                             Text(MoneyFormatter.hours(paidHours)).font(.headline)
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text("Pay").font(.caption).foregroundStyle(.secondary)
+                            Text(L.t("Pay", "বেতন")).font(.caption).foregroundStyle(.secondary)
                             Text(MoneyFormatter.string(previewPay, symbol: currencySymbol))
                                 .font(.title3.weight(.bold))
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Color.accentColor)
                         }
                     }
-                    if workplace?.nightPremiumEnabled == true,
-                       WageCalculator.nightMinutes(start: startDate, end: endDate) > 0 {
-                        Label("Includes +25% night premium (22:00–05:00)", systemImage: "moon.stars")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    if let workplace, workplace.payType == .monthly, !manualPayEnabled {
+                        Label("Monthly salary is counted once per month in Salary totals.",
+                              systemImage: "info.circle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if let workplace, workplace.nightPremiumEnabled, !isPaidLeave,
+                              WageCalculator.nightMinutes(start: startDate, end: endDate) > 0 {
+                        Label("Includes night premium (22:00–05:00)",
+                              systemImage: "moon.stars")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+
+                Section {
+                    Button {
+                        saveFavorite()
+                    } label: {
+                        Label(savedFavorite ? L.t("Saved to favorites", "পছন্দে সেভ হয়েছে") : L.t("Save as favorite shift", "পছন্দের শিফট হিসেবে সেভ করো"),
+                              systemImage: savedFavorite ? "star.fill" : "star")
+                    }
+                    .disabled(savedFavorite)
                 }
 
                 if existing != nil {
@@ -149,19 +223,19 @@ struct ShiftEditorView: View {
                         Button(role: .destructive) {
                             showingDeleteConfirm = true
                         } label: {
-                            Label("Delete shift", systemImage: "trash")
+                            Label(L.t("Delete shift", "শিফট মুছো"), systemImage: "trash")
                         }
                     }
                 }
             }
-            .navigationTitle(existing == nil ? "Add Shift" : "Edit Shift")
+            .navigationTitle(existing == nil ? "Add Shift" : L.t("Edit Shift", "শিফট বদলাও"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(L.t("Cancel", "বাতিল")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
+                    Button(L.t("Save", "সেভ করো")) { save() }
                         .fontWeight(.semibold)
                 }
             }
@@ -171,55 +245,84 @@ struct ShiftEditorView: View {
                 }
             }
             .confirmationDialog("Delete this shift?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
+                Button(L.t("Delete", "মুছো"), role: .destructive) {
                     if let existing { modelContext.delete(existing) }
                     dismiss()
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
             }
             .onAppear {
-                if workplace == nil, existing == nil {
+                if workplace == nil, existing == nil, !spotBaitoEnabled {
                     workplace = workplaces.first
                 }
             }
         }
     }
 
-    private func timePicker(title: String, hour: Binding<Int>, minute: Binding<Int>) -> some View {
+    private func amountRow(title: String, text: Binding<String>, signed: Bool = false) -> some View {
         HStack {
             Text(title)
             Spacer()
-            Picker("\(title) hour", selection: hour) {
-                ForEach(0..<24, id: \.self) { h in
-                    Text(String(format: "%02d", h)).tag(h)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            Text(":").foregroundStyle(.secondary)
-            Picker("\(title) minute", selection: minute) {
-                ForEach([0, 15, 30, 45], id: \.self) { m in
-                    Text(String(format: "%02d", m)).tag(m)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
+            Text(currencySymbol).foregroundStyle(.secondary)
+            TextField("0", text: text)
+                .keyboardType(signed ? .numbersAndPunctuation : .numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 100)
         }
     }
 
+    private func tenkeyRow(title: String, hour: Binding<Int>, minute: Binding<Int>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField("17", value: hour, format: .number)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 44)
+                .onChange(of: hour.wrappedValue) { _, value in
+                    hour.wrappedValue = min(23, max(0, value))
+                }
+            Text(":").foregroundStyle(.secondary)
+            TextField("00", value: minute, format: .number)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 44)
+                .onChange(of: minute.wrappedValue) { _, value in
+                    minute.wrappedValue = min(59, max(0, value))
+                }
+        }
+    }
+
+    private func saveFavorite() {
+        let name = "\(workplace?.name ?? (spotName.isEmpty ? "Shift" : spotName)) \(String(format: "%02d:%02d", startHour, startMinute))"
+        let favorite = FavoriteShift(
+            name: name, startHour: startHour, startMinute: startMinute,
+            endHour: endHour, endMinute: endMinute,
+            breakMinutes: breakMinutes, label: label, workplace: workplace)
+        modelContext.insert(favorite)
+        savedFavorite = true
+    }
+
     private func save() {
+        let shift: Shift
         if let existing {
-            existing.start = startDate
-            existing.end = endDate
-            existing.breakMinutes = breakMinutes
-            existing.memo = memo
-            existing.workplace = workplace
+            shift = existing
         } else {
-            let shift = Shift(start: startDate, end: endDate,
-                              breakMinutes: breakMinutes, memo: memo,
-                              workplace: workplace)
+            shift = Shift(start: startDate, end: endDate)
             modelContext.insert(shift)
         }
+        shift.start = startDate
+        shift.end = endDate
+        shift.breakMinutes = breakMinutes
+        shift.memo = memo
+        shift.workplace = workplace
+        shift.labelRaw = label.rawValue
+        shift.isPaidLeave = isPaidLeave
+        shift.adjustmentAmount = adjustment
+        shift.manualPayEnabled = manualPayEnabled
+        shift.manualPay = Double(manualPayText) ?? 0
+        shift.spotName = spotName
+        shift.spotAmount = Double(spotAmountText) ?? 0
         dismiss()
     }
 }
