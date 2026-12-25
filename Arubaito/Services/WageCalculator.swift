@@ -1,5 +1,4 @@
 import Foundation
-import UserNotifications
 
 /// Wage maths. Japan premiums (all configurable per workplace):
 /// late-night 22:00–05:00 +25%, overtime beyond 8h/day +25%,
@@ -358,70 +357,26 @@ enum JapaneseHolidays {
     }
 }
 
-/// Local notifications: shift reminders and payday notices.
+/// Deprecated: all scheduling lives in `ReminderManager`
+/// (Services/ReminderManager.swift). These forwarders keep old call
+/// sites (e.g. OnboardingView's authorization request) working
+/// without a second scheduler — ReminderManager clears the legacy
+/// `shift-` / `payday-` pending ids too, so nothing double-fires.
 enum NotificationManager {
 
     static func requestAuthorization() {
-        UNUserNotificationCenter.current()
-            .requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        ReminderManager.requestAuthorization()
     }
 
-    /// Reschedule reminders for upcoming shifts (1 hour before) and the
-    /// next payday per workplace (09:00 on the day). Clears our old ones.
     static func reschedule(shifts: [Shift], workplaces: [Workplace],
                            shiftReminders: Bool, paydayNotices: Bool,
                            currencySymbol: String) {
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { pending in
-            let ours = pending.map(\.identifier).filter {
-                $0.hasPrefix("shift-") || $0.hasPrefix("payday-")
-            }
-            center.removePendingNotificationRequests(withIdentifiers: ours)
-
-            let now = Date()
-            if shiftReminders {
-                // Nearest 30 upcoming shifts only (iOS caps pending
-                // notifications at 64 anyway); sort once, format in-loop
-                // only for those actually scheduled.
-                let upcoming = shifts
-                    .filter { $0.start > now }
-                    .sorted { $0.start < $1.start }
-                    .prefix(30)
-                let timeFormat = Date.FormatStyle(date: .omitted, time: .shortened)
-                for shift in upcoming {
-                    let fire = shift.start.addingTimeInterval(-3600)
-                    guard fire > now else { continue }
-                    let content = UNMutableNotificationContent()
-                    content.title = "Shift in 1 hour"
-                    content.body = "\(shift.displayName) · \(shift.start.formatted(timeFormat))–\(shift.end.formatted(timeFormat))"
-                    content.sound = .default
-                    let comps = Calendar.current.dateComponents(
-                        [.year, .month, .day, .hour, .minute], from: fire)
-                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-                    center.add(UNNotificationRequest(
-                        identifier: "shift-\(shift.id.uuidString)",
-                        content: content, trigger: trigger))
-                }
-            }
-            if paydayNotices {
-                for place in workplaces {
-                    let info = PaydayCalculator.nextPayday(for: place)
-                    guard let fire = Calendar.current.date(
-                        bySettingHour: 9, minute: 0, second: 0, of: info.payday),
-                        fire > now else { continue }
-                    let content = UNMutableNotificationContent()
-                    content.title = "Payday — \(place.name)"
-                    content.body = PaydayCalculator.describe(info, symbol: currencySymbol)
-                    content.sound = .default
-                    let comps = Calendar.current.dateComponents(
-                        [.year, .month, .day, .hour, .minute], from: fire)
-                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-                    center.add(UNNotificationRequest(
-                        identifier: "payday-\(place.id.uuidString)",
-                        content: content, trigger: trigger))
-                }
-            }
-        }
+        var settings = ReminderManager.currentSettings()
+        settings.shiftReminders = shiftReminders
+        settings.paydayNotices = paydayNotices
+        settings.currencySymbol = currencySymbol
+        ReminderManager.reschedule(shifts: shifts, workplaces: workplaces,
+                                   settings: settings)
     }
 }
 
