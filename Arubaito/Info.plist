@@ -81,6 +81,12 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Arubaito uses the microphone so you can add a shift by speaking, in Bangla or English. / কথা বলে শিফট যোগ করতে মাইক্রোফোন লাগবে।</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Arubaito uses the camera to photograph your payslip for checking. / পে-স্লিপের ছবি তুলতে ক্যামেরা লাগবে।</string>
+	<key>SUPABASE_URL</key>
+	<string></string>
+	<key>SUPABASE_ANON_KEY</key>
+	<string></string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Arubaito recognises your speech (Bangla or English) to fill in the shift you describe. / আপনার কথা শুনে শিফটের সময় আর জায়গা বুঝতে স্পিচ রিকগনিশন লাগবে।</string>
 </dict>

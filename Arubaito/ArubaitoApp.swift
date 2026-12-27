@@ -13,7 +13,8 @@ enum ArubaitoModelContainer {
         do {
             return try ModelContainer(
                 for: Workplace.self, Shift.self, WageRate.self, Deduction.self,
-                BonusEntry.self, DayEntry.self, FavoriteShift.self)
+                BonusEntry.self, DayEntry.self, FavoriteShift.self,
+                PayslipRecord.self)
         } catch {
             fatalError("Could not create ModelContainer: \(error)")
         }
