@@ -46,6 +46,8 @@ struct SettingsView: View {
     @State private var reminderTestResult: String?
     @State private var pendingReminderText: String?
     @ObservedObject private var auth = AuthService.shared
+    @ObservedObject private var sync = SyncService.shared
+    @State private var showingRestoreConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -150,6 +152,33 @@ struct SettingsView: View {
         Section(L.t("Account", "অ্যাকাউন্ট")) {
             if let email = auth.signedInEmail {
                 LabeledContent(L.t("Signed in", "লগইন করা"), value: email)
+                Button {
+                    sync.syncNow()
+                } label: {
+                    Label(L.t("Sync now", "এখন sync করো"), systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(sync.isSyncing)
+                Button(role: .destructive) {
+                    showingRestoreConfirm = true
+                } label: {
+                    Label(L.t("Restore from server", "সার্ভার থেকে ফিরিয়ে আনো"),
+                          systemImage: "icloud.and.arrow.down")
+                }
+                .disabled(sync.isSyncing)
+                .confirmationDialog(
+                    L.t("Replace this phone's data with the server copy?",
+                        "এই ফোনের ডেটা সার্ভারের কপি দিয়ে বদলে দিবে?"),
+                    isPresented: $showingRestoreConfirm,
+                    titleVisibility: .visible) {
+                    Button(L.t("Restore", "ফিরিয়ে আনো"), role: .destructive) {
+                        sync.restoreFromServer()
+                    }
+                    Button(L.t("Cancel", "বাতিল"), role: .cancel) {}
+                }
+                if !sync.statusText.isEmpty {
+                    Text(sync.statusText)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Button(L.t("Sign out", "লগআউট")) { auth.signOut() }
             } else if auth.isConfigured {
                 Button {
@@ -158,6 +187,13 @@ struct SettingsView: View {
                     Label(L.t("Continue with Google", "Google দিয়ে লগইন"),
                           systemImage: "person.crop.circle")
                 }
+                if !auth.statusText.isEmpty {
+                    Text(auth.statusText)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(L.t("Login saves your shifts and settings to the server, so a new phone can restore them. Payslip photos stay on this phone.",
+                         "লগইন করলে শিফট আর সেটিংস সার্ভারে সেভ হবে, নতুন ফোনে ফিরিয়ে আনা যাবে। পে-স্লিপের ছবি এই ফোনেই থাকবে।"))
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 Label(L.t("Google login: setup needed", "Google লগইন: সেটআপ বাকি"),
                       systemImage: "person.crop.circle.badge.exclamationmark")
