@@ -52,6 +52,7 @@ struct CalendarView: View {
     @State private var memoOn: IdentifiableDate?
     @State private var quickAddOn: IdentifiableDate?
     @State private var showingWorkplaces = false
+    @ObservedObject private var weather = WeatherService.shared
 
     private var calendar: Calendar {
         var cal = Calendar.current
@@ -167,6 +168,7 @@ struct CalendarView: View {
                 dots: dots,
                 extraCount: mode == .dot ? 0 : max(0, dayShifts.count - 2),
                 shiftCount: dayShifts.count,
+                weatherEmoji: weather.day(for: day)?.emoji,
                 showTrailingLine: index % 7 != 6,
                 showBottomLine: index < 35
             )
@@ -213,6 +215,7 @@ struct CalendarView: View {
                 NavigationStack { WorkplacesView() }
             }
             .onAppear {
+                weather.loadIfNeeded()
                 if selectedDay == nil { selectedDay = calendar.startOfDay(for: Date()) }
                 writeWidgetSnapshot(precomputed: data)
             }
@@ -414,6 +417,7 @@ struct CalendarView: View {
                 studentGuardStrip(data)
             }
             dayDetailHeader(data)
+            weatherLine(data)
             trainCard(data)
             dayDetailBody(data)
             bottomButtons(day: data.selectedDay)
@@ -498,6 +502,22 @@ struct CalendarView: View {
             }
         }
         .padding(.top, 2)
+    }
+
+    /// Weather for the selected day (Open-Meteo, Yokohama).
+    @ViewBuilder
+    private func weatherLine(_ data: PreparedData) -> some View {
+        if let w = weather.day(for: data.selectedDay) {
+            HStack(spacing: 8) {
+                Text(w.emoji)
+                Text(L.t("\(Int(w.tempMax.rounded()))° / \(Int(w.tempMin.rounded()))° · rain \(w.rainPercent)%\(w.rainPercent >= 50 ? " · take an umbrella" : "")",
+                         "\(Int(w.tempMax.rounded()))° / \(Int(w.tempMin.rounded()))° · বৃষ্টি \(w.rainPercent)%\(w.rainPercent >= 50 ? " · ছাতা নাও" : "")"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+        }
     }
 
     /// Real-time train for the selected day's first upcoming shift,
@@ -617,9 +637,15 @@ struct CalendarView: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
+                Button {
+                    editingShift = shift
+                } label: { Label(L.t("Edit shift", "শিফট বদলাও"), systemImage: "pencil") }
                 Button(role: .destructive) {
                     modelContext.delete(shift)
                     try? modelContext.save()
+                    ReminderManager.reschedule(
+                        shifts: allShifts.filter { $0.id != shift.id },
+                        workplaces: workplaces)
                 } label: { Label(L.t("Delete shift", "শিফট মুছো"), systemImage: "trash") }
             }
         }
@@ -839,6 +865,7 @@ private struct DayCellModel: Equatable {
     let dots: [Color]
     let extraCount: Int
     let shiftCount: Int
+    let weatherEmoji: String?
     let showTrailingLine: Bool
     let showBottomLine: Bool
 }
@@ -888,6 +915,9 @@ private struct DayCellView: View, Equatable {
                         .frame(height: 8)
                 } else {
                     Color.clear.frame(height: 8)
+                }
+                if let emoji = model.weatherEmoji {
+                    Text(emoji).font(.system(size: 9)).frame(height: 11)
                 }
                 markers
                 Spacer(minLength: 0)

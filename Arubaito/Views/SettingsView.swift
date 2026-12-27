@@ -44,11 +44,14 @@ struct SettingsView: View {
     @State private var testingTrain = false
     @State private var trainTestResult: (success: Bool, text: String)?
     @State private var reminderTestResult: String?
+    @State private var pendingReminderText: String?
+    @ObservedObject private var auth = AuthService.shared
 
     var body: some View {
         NavigationStack {
             Form {
                 workSection.refRows()
+                accountSection.refRows()
                 languageSection.refRows()
                 themeSection.refRows()
                 calendarSection.refRows()
@@ -129,10 +132,60 @@ struct SettingsView: View {
             } label: {
                 Label(L.t("Work hours", "কাজের ঘণ্টা"), systemImage: "clock.badge.checkmark")
             }
+            NavigationLink {
+                PayslipView()
+            } label: {
+                Label(L.t("Payslip checker", "পে-স্লিপ চেকার"), systemImage: "doc.text.magnifyingglass")
+            }
             Button {
                 showingCalculator = true
             } label: {
                 Label(L.t("Calculator", "ক্যালকুলেটর"), systemImage: "plus.forwardslash.minus")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var accountSection: some View {
+        Section(L.t("Account", "অ্যাকাউন্ট")) {
+            if let email = auth.signedInEmail {
+                LabeledContent(L.t("Signed in", "লগইন করা"), value: email)
+                Button(L.t("Sign out", "লগআউট")) { auth.signOut() }
+            } else if auth.isConfigured {
+                Button {
+                    auth.signInWithGoogle()
+                } label: {
+                    Label(L.t("Continue with Google", "Google দিয়ে লগইন"),
+                          systemImage: "person.crop.circle")
+                }
+            } else {
+                Label(L.t("Google login: setup needed", "Google লগইন: সেটআপ বাকি"),
+                      systemImage: "person.crop.circle.badge.exclamationmark")
+                Text(L.t("Data is saved on this phone for now. Server sync starts after the Supabase setup is finished.",
+                         "এখন ডেটা এই ফোনেই সেভ থাকে। Supabase সেটআপ শেষ হলে সার্ভার sync চালু হবে।"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func refreshPendingDiagnostic() {
+        // Reschedule first, then report what iOS actually holds.
+        rescheduleNotifications(requestAuthorization: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            ReminderManager.pendingDiagnostic { count, nextFire, nextTitle in
+                if count == 0 {
+                    pendingReminderText = L.t(
+                        "Scheduled auto reminders: 0 — check the toggles above and that you have upcoming shifts.",
+                        "সেট করা অটো রিমাইন্ডার: ০ — উপরের toggle আর সামনের শিফট আছে কিনা দেখো।")
+                } else if let nextFire {
+                    pendingReminderText = L.t(
+                        "Scheduled auto reminders: \(count). Next: \(nextTitle ?? "") \(Self.testTime(nextFire)).",
+                        "সেট করা অটো রিমাইন্ডার: \(count)টা। পরেরটা: \(nextTitle ?? "") \(Self.testTime(nextFire))।")
+                } else {
+                    pendingReminderText = L.t(
+                        "Scheduled auto reminders: \(count).",
+                        "সেট করা অটো রিমাইন্ডার: \(count)টা।")
+                }
             }
         }
     }
@@ -391,6 +444,16 @@ struct SettingsView: View {
             if let reminderTestResult {
                 Text(reminderTestResult)
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if let pendingReminderText {
+                Text(pendingReminderText)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Button {
+                refreshPendingDiagnostic()
+            } label: {
+                Label(L.t("Check scheduled reminders", "সেট করা রিমাইন্ডার দেখো"),
+                      systemImage: "list.bullet.clipboard")
             }
         }
         .padding(.vertical, 2)
