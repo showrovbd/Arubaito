@@ -84,9 +84,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Arubaito uses the camera to photograph your payslip for checking. / পে-স্লিপের ছবি তুলতে ক্যামেরা লাগবে।</string>
 	<key>SUPABASE_URL</key>
-	<string></string>
+	<string>https://cgknudcfijhytezomesz.supabase.co</string>
 	<key>SUPABASE_ANON_KEY</key>
-	<string></string>
+	<string>sb_publishable_Y5JwOqpZG3ltcgh-vTJR0w_mFAayZQt</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Arubaito recognises your speech (Bangla or English) to fill in the shift you describe. / আপনার কথা শুনে শিফটের সময় আর জায়গা বুঝতে স্পিচ রিকগনিশন লাগবে।</string>
 </dict>
