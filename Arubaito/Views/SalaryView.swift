@@ -53,102 +53,103 @@ struct SalaryView: View {
         let hasBonuses: Bool
     }
 
-    /// Single pass over shifts + bonuses; replicates `PayEngine`
-    /// month/year semantics (monthly salary, transport and deductions
-    /// only for months where the workplace is active; future months of
-    /// the displayed year excluded from the year total).
+    /// Salary month = closing period ending in the displayed month,
+    /// per workplace. E.g. closing day 15: "December salary" counts
+    /// Nov 16-Dec 15 shifts; Dec 16+ shifts fall in January salary.
+    /// (Calendar tab still counts the calendar month.)
+    private func periodInfo(for place: Workplace, closingMonth: Date) -> PaydayCalculator.PaydayInfo {
+        let cal = calendar
+        let periodEnd = PaydayCalculator.closingDate(inMonthOf: closingMonth, closingDay: place.closingDay)
+        let prevAnchor = cal.date(byAdding: .month, value: -1, to: periodEnd) ?? periodEnd
+        let prevClosing = PaydayCalculator.closingDate(inMonthOf: prevAnchor, closingDay: place.closingDay)
+        let periodStart = cal.date(byAdding: .day, value: 1, to: prevClosing) ?? prevClosing
+        let payAnchor = cal.date(byAdding: .month, value: place.payMonthOffset, to: periodEnd) ?? periodEnd
+        let payday = PaydayCalculator.adjust(
+            PaydayCalculator.dayInMonth(of: payAnchor, day: place.payday),
+            mode: place.holidayAdjustment)
+        return PaydayCalculator.PaydayInfo(periodStart: periodStart, periodEnd: periodEnd, payday: payday)
+    }
+
     private func makeData() -> SalaryData {
         let cal = calendar
-        let year = cal.component(.year, from: displayedMonth)
         let now = Date()
+        let year = cal.component(.year, from: displayedMonth)
 
-        struct Agg { var pay = 0.0; var hours = 0.0; var count = 0 }
-        var periodAgg: [UUID: Agg] = [:]          // per workplace, displayed period
-        var monthShiftPay: [Int: Double] = [:]    // month -> shift pay (displayed year)
-        var monthActive: [Int: Set<UUID>] = [:]   // month -> workplaces with shifts
-        var worked = 0.0, scheduled = 0.0
-
-        for shift in allShifts {
-            let comps = cal.dateComponents([.year, .month], from: shift.start)
-            guard comps.year == year, let month = comps.month else { continue }
-            let pay = shift.pay
-            monthShiftPay[month, default: 0] += pay
-            if let id = shift.workplace?.id {
-                monthActive[month, default: []].insert(id)
-            }
-            let inPeriod = period == .year
-                || cal.isDate(shift.start, equalTo: displayedMonth, toGranularity: .month)
-            if inPeriod {
-                if let id = shift.workplace?.id {
-                    var agg = periodAgg[id] ?? Agg()
-                    agg.pay += pay
-                    agg.hours += shift.paidHours
-                    agg.count += 1
-                    periodAgg[id] = agg
-                }
-                if period == .month {
-                    if shift.end <= now { worked += pay } else { scheduled += pay }
-                }
-            }
-        }
-
-        var monthBonus: [Int: Double] = [:]
-        var periodBonus = 0.0
-        var hasPeriodBonus = false
-        for bonus in bonuses {
-            let comps = cal.dateComponents([.year, .month], from: bonus.date)
-            guard comps.year == year, let month = comps.month else { continue }
-            monthBonus[month, default: 0] += bonus.amount
-            if period == .year
-                || cal.isDate(bonus.date, equalTo: displayedMonth, toGranularity: .month) {
-                periodBonus += bonus.amount
-                hasPeriodBonus = true
-            }
-        }
-
-        func monthTotal(_ month: Int) -> Double {
-            var total = (monthShiftPay[month] ?? 0) + (monthBonus[month] ?? 0)
-            let active = monthActive[month] ?? []
-            for place in workplaces where active.contains(place.id) || place.payType == .monthly {
-                if place.payType == .monthly { total += place.monthlyWage }
-                total += place.transportPerMonth - place.monthlyDeductionsTotal
-            }
-            return total
-        }
-
-        let total: Double
+        // Closing months included: the displayed month, or Jan-Dec of
+        // the displayed year (future closing months excluded).
+        var closingMonths: [Date] = []
         if period == .month {
-            total = monthTotal(cal.component(.month, from: displayedMonth))
+            closingMonths = [displayedMonth]
         } else {
-            var sum = 0.0
             for month in 1...12 {
                 guard let date = cal.date(from: DateComponents(year: year, month: month, day: 1))
                 else { continue }
                 if date > now && !cal.isDate(date, equalTo: now, toGranularity: .month) { continue }
-                sum += monthTotal(month)
+                closingMonths.append(date)
             }
-            total = sum
         }
 
-        let multiplier = period == .month ? 1.0 : 12.0
-        let rows = workplaces.map { place -> WorkplaceRowData in
-            let agg = periodAgg[place.id] ?? Agg()
-            var amount = agg.pay
-            if place.payType == .monthly { amount += place.monthlyWage * multiplier }
-            amount += (place.transportPerMonth - place.monthlyDeductionsTotal) * multiplier
-            let info = PaydayCalculator.nextPayday(for: place)
-            return WorkplaceRowData(
+        var worked = 0.0, scheduled = 0.0
+        var rows: [WorkplaceRowData] = []
+
+        for place in workplaces {
+            var pay = 0.0, hours = 0.0, count = 0
+            var activePeriods = 0
+            var lastInfo = periodInfo(for: place, closingMonth: displayedMonth)
+            for closingMonth in closingMonths {
+                let info = periodInfo(for: place, closingMonth: closingMonth)
+                lastInfo = info
+                let startDay = cal.startOfDay(for: info.periodStart)
+                let endDay = cal.startOfDay(for: info.periodEnd)
+                var periodCount = 0
+                for shift in allShifts where shift.workplace?.id == place.id {
+                    let day = cal.startOfDay(for: shift.start)
+                    guard day >= startDay, day <= endDay else { continue }
+                    pay += shift.pay
+                    hours += shift.paidHours
+                    count += 1
+                    periodCount += 1
+                    if period == .month {
+                        if shift.end <= now { worked += shift.pay } else { scheduled += shift.pay }
+                    }
+                }
+                if periodCount > 0 || place.payType == .monthly { activePeriods += 1 }
+            }
+            var amount = pay
+            if place.payType == .monthly { amount += place.monthlyWage * Double(activePeriods) }
+            amount += (place.transportPerMonth - place.monthlyDeductionsTotal) * Double(activePeriods)
+            // Month view shows that period's range/payday; year view
+            // shows the next upcoming payday instead.
+            let info = period == .month ? lastInfo : PaydayCalculator.nextPayday(for: place)
+            rows.append(WorkplaceRowData(
                 id: place.id, place: place, amount: amount,
-                shiftCount: agg.count, hours: agg.hours,
+                shiftCount: count, hours: hours,
                 payday: info,
-                paydayText: PaydayCalculator.describe(info, symbol: currencySymbol))
+                paydayText: PaydayCalculator.describe(info, symbol: currencySymbol)))
         }
 
+        var bonusTotal = 0.0
+        var hasBonuses = false
+        for bonus in bonuses {
+            let comps = cal.dateComponents([.year, .month], from: bonus.date)
+            guard comps.year == year, let month = comps.month else { continue }
+            if period == .month {
+                guard cal.isDate(bonus.date, equalTo: displayedMonth, toGranularity: .month)
+                else { continue }
+            } else if let date = cal.date(from: DateComponents(year: year, month: month, day: 1)),
+                      date > now, !cal.isDate(date, equalTo: now, toGranularity: .month) {
+                continue
+            }
+            bonusTotal += bonus.amount
+            hasBonuses = true
+        }
+
+        let total = rows.reduce(0) { $0 + $1.amount } + bonusTotal
         return SalaryData(
             total: total,
             goal: period == .month ? monthlyGoal : monthlyGoal * 12,
             worked: worked, scheduled: scheduled,
-            rows: rows, bonusTotal: periodBonus, hasBonuses: hasPeriodBonus)
+            rows: rows, bonusTotal: bonusTotal, hasBonuses: hasBonuses)
     }
 
     var body: some View {
@@ -322,7 +323,7 @@ struct SalaryView: View {
 
     private func paydayCard(_ data: SalaryData) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            RefSectionLabel(title: L.t("Upcoming paydays", "সামনের বেতনের দিন"))
+            RefSectionLabel(title: L.t("Paydays", "বেতনের দিন"))
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     if data.rows.isEmpty {
