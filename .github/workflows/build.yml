@@ -14,6 +14,12 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Bump version per build
+        run: |
+          sed -i '' "s/MARKETING_VERSION: .*/MARKETING_VERSION: \"1.1.${{ github.run_number }}\"/" project.yml
+          sed -i '' "s/CURRENT_PROJECT_VERSION: .*/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
+          grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml
+
       - name: Generate Xcode project
         run: xcodegen generate
 
