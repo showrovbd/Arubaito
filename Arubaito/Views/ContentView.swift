@@ -81,7 +81,14 @@ struct ContentView: View {
         }
         .onAppear { consumeDeepLink() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshTransitPlans() }
+            if phase == .active {
+                // Rebuild auto reminders on every foreground, not
+                // only when a Google key exists.
+                let shifts = (try? modelContext.fetch(FetchDescriptor<Shift>())) ?? []
+                let workplaces = (try? modelContext.fetch(FetchDescriptor<Workplace>())) ?? []
+                ReminderManager.reschedule(shifts: shifts, workplaces: workplaces)
+                refreshTransitPlans()
+            }
         }
         .onChange(of: deepLinkRouter.pending) { _, _ in consumeDeepLink() }
         .onChange(of: onboardingDone) { _, _ in consumeDeepLink() }

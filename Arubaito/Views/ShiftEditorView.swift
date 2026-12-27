@@ -510,6 +510,12 @@ struct ShiftEditorView: View {
             modelContext.insert(shift)
         }
         try? modelContext.save()
+        // Auto reminders must rebuild after every shift save —
+        // previously only launch/settings toggles rescheduled,
+        // so newly added shifts never got reminders.
+        let allShifts = (try? modelContext.fetch(FetchDescriptor<Shift>())) ?? []
+        let allPlaces = (try? modelContext.fetch(FetchDescriptor<Workplace>())) ?? []
+        ReminderManager.reschedule(shifts: allShifts, workplaces: allPlaces)
         SnapshotRefresher.syncAfterChange(in: modelContext)
         Haptics.success()
         dismiss()

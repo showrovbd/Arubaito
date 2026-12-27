@@ -215,6 +215,29 @@ enum ReminderManager {
                    settings: currentSettings())
     }
 
+    /// Diagnostic for Settings: how many auto reminders are
+    /// actually pending in iOS, and when the next one fires.
+    /// (Test notifications use a different prefix and are excluded.)
+    static func pendingDiagnostic(
+        completion: @escaping (_ count: Int, _ nextFire: Date?, _ nextTitle: String?) -> Void
+    ) {
+        UNUserNotificationCenter.current().getPendingNotificationRequests { pending in
+            let ours = pending.filter { $0.identifier.hasPrefix(idPrefix) }
+            var next: (Date, String)?
+            for request in ours {
+                if let trigger = request.trigger as? UNCalendarNotificationTrigger,
+                   let fire = trigger.nextTriggerDate() {
+                    if next == nil || fire < next!.0 {
+                        next = (fire, request.content.title)
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                completion(ours.count, next?.0, next?.1)
+            }
+        }
+    }
+
     private static var generation = 0
     private static let generationLock = NSLock()
 
