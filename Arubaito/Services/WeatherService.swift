@@ -60,7 +60,7 @@ final class WeatherService: ObservableObject {
         lastFetch = UserDefaults.standard.object(forKey: cacheDateKey) as? Date
     }
 
-    static func key(for date: Date) -> String {
+    nonisolated static func key(for date: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
@@ -68,8 +68,8 @@ final class WeatherService: ObservableObject {
     func day(for date: Date) -> Day? { days[Self.key(for: date)] }
 
     /// Cache keys, also read nonisolated below.
-    static let cacheKeyStatic = "weather.cache.v2"
-    static let cacheDateKeyStatic = "weather.cacheDate.v2"
+    nonisolated static let cacheKeyStatic = "weather.cache.v2"
+    nonisolated static let cacheDateKeyStatic = "weather.cacheDate.v2"
 
     /// Cached forecast for a date, readable from any thread (the
     /// notification scheduler is not main-actor isolated). Reads the
