@@ -636,7 +636,6 @@ enum SnapshotRefresher {
             FetchDescriptor<Workplace>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
         ReminderManager.reschedule(shifts: shifts, workplaces: workplaces)
         refresh(in: context)
-        guard TransitService.hasKey else { return }
         Task { @MainActor in
             guard await TransitService.refreshUpcoming(shifts: shifts) else { return }
             let latestShifts = (try? context.fetch(

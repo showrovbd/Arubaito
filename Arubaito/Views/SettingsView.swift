@@ -340,17 +340,14 @@ struct SettingsView: View {
                 noKeyHint: L.t("Add the Google Maps API key below for station suggestions like Google Maps.",
                                "Google Maps-এর মতো স্টেশন সাজেশনের জন্য নিচে Google Maps API key বসাও।"))
             VStack(alignment: .leading, spacing: 6) {
-                Text(L.t("Google Maps API key (real-time trains + station search)",
-                         "Google Maps API key (রিয়েল-টাইম ট্রেন + স্টেশন খোঁজা)"))
+                Text(L.t("Exact trains: Yahoo Transit (no API key needed)",
+                         "ঠিক ট্রেন: Yahoo Transit (API key লাগবে না)"))
                 SecureField("AIza…", text: $googleMapsAPIKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .refValuePill()
-                Text(googleMapsAPIKey.trimmingCharacters(in: .whitespaces).isEmpty
-                     ? L.t("Optional. In Google Cloud, enable BOTH the Routes API and the Places API (New), then paste your key here. Leave-home alerts will show the exact train, and station fields will suggest names like Google Maps. Without it, travel-time estimates are used.",
-                           "ঐচ্ছিক। Google Cloud-এ Routes API আর Places API (New) দুটোই চালু করে key এখানে বসাও। বাসা থেকে বের হওয়ার অ্যালার্টে ঠিক কোন ট্রেন ধরতে হবে তা দেখাবে, আর স্টেশনের ঘরে Google Maps-এর মতো নাম সাজেস্ট করবে। না থাকলে আনুমানিক সময় ব্যবহার হবে।")
-                     : L.t("Real-time trains and station search on — make sure BOTH the Routes API and Places API (New) are enabled in Google Cloud. Plans refresh when the app opens.",
-                           "রিয়েল-টাইম ট্রেন আর স্টেশন খোঁজা চালু — Google Cloud-এ Routes API আর Places API (New) দুটোই চালু আছে কিনা দেখে নাও। App খুললেই আপডেট হবে।"))
+                Text(L.t("Set home + work stations and leave-home alerts show the exact train from Yahoo Transit. The Google key below is optional, only for station-name suggestions.",
+                         "বাসা + কাজের স্টেশন বসালেই Yahoo Transit থেকে ঠিক ট্রেন দেখাবে। নিচের Google key ঐচ্ছিক, শুধু স্টেশনের নাম সাজেশনের জন্য।"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Toggle(L.t("Shift reminders (1 hour before)", "শিফটের মনে করিয়ে দেওয়া (১ ঘণ্টা আগে)"), isOn: $shiftReminders).tint(DS.accent)
