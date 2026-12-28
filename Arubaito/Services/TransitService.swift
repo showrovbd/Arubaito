@@ -15,7 +15,7 @@ enum TransitService {
     static let lastFetchKey = "settings.transitLastFetch"
     // v3: plans use arrivalTime = shiftStart - buffer, exact Place ID
     // waypoints, preferred full line names, and cache buffer/transfer fields.
-    private static let cacheKey = "settings.transitCache.v4.yahoo"
+    private static let cacheKey = "settings.transitCache.v5.yahoo.legs"
     private static let stationPlaceIDsKey = "settings.stationPlaceIDs"
 
     static var apiKey: String {
@@ -80,13 +80,39 @@ enum TransitService {
         var transferCount: Int? = nil
         /// Direction/headsign of the first train, when provided.
         var headsign: String? = nil
+        /// Each train leg with transfer stations/times.
+        var legs: [Leg]? = nil
+
+        struct Leg: Codable, Equatable {
+            var fromStation: String
+            var lineName: String
+            var headsign: String?
+            var departure: Date
+            var toStation: String
+            var arrival: Date
+            var text: String {
+                "\(TransitService.hhmm(departure)) \(fromStation) \(lineName)"
+                    + (headsign.map { " (\($0))" } ?? "")
+                    + " → \(TransitService.hhmm(arrival)) \(toStation)"
+            }
+        }
+
+        /// Full leg-by-leg route, e.g.
+        /// "15:34 日ノ出町 京急本線 → 15:38 横浜 · transfer · 15:48 横浜 相鉄本線 → 15:57 和田町"
+        var routeText: String {
+            guard let legs, !legs.isEmpty else { return summary }
+            return legs.map(\.text).joined(separator: " · transfer · ")
+        }
 
         /// "Leave by 16:39 — catch 16:44 Keikyū Main Line from Hinodechō"
         var summary: String {
             var text = "Leave by \(TransitService.hhmm(leaveBy)) — catch "
                 + "\(TransitService.hhmm(trainDeparture)) \(lineName) "
                 + "from \(departureStation)"
-            if let transfers = transferCount, transfers > 0 {
+            if let legs, legs.count > 1 {
+                text += " · transfer at " + legs.dropFirst().map(\.fromStation).joined(separator: ", ")
+                    + " → arrive \(TransitService.hhmm(arrival))"
+            } else if let transfers = transferCount, transfers > 0 {
                 text += transfers == 1 ? " (1 transfer)" : " (\(transfers) transfers)"
             }
             return text
@@ -179,8 +205,12 @@ enum TransitService {
     static func testRoute(homeStation: String, workStation: String,
                           arrival: Date,
                           bufferMinutes: Int) async -> Result<Plan, TransitError> {
-        await fetchPlanResult(
-            shiftID: UUID(), shiftStart: arrival,
+        // Test must never search in the past: if the next shift is
+        // soon (or buffer pushes target back), use now + 2 hours.
+        let earliest = Date().addingTimeInterval(2 * 3600)
+        let testArrival = max(arrival, earliest.addingTimeInterval(Double(max(0, bufferMinutes) * 60)))
+        return await fetchPlanResult(
+            shiftID: UUID(), shiftStart: testArrival,
             homeStation: homeStation, workStation: workStation,
             bufferMinutes: bufferMinutes)
     }
@@ -361,8 +391,8 @@ enum TransitService {
                             : .http(status: status, message: "Yahoo Transit"))
             }
             recordFetch(success: true,
-                        messageEN: "OK — \(plan.summary), arrive \(hhmm(plan.arrival))",
-                        messageBN: "ঠিক আছে — \(plan.summary), পৌঁছাবে \(hhmm(plan.arrival))")
+                        messageEN: "OK — \(plan.routeText)",
+                        messageBN: "ঠিক আছে — \(plan.routeText)")
             return .success(plan)
         } catch {
             return fail(.network(error.localizedDescription))
@@ -379,8 +409,21 @@ enum TransitService {
         for suffix in [" Station", " station", " Sta.", " sta."] {
             if value.hasSuffix(suffix) { value = String(value.dropLast(suffix.count)) }
         }
-        let folded = value.applyingTransform(.stripDiacritics, reverse: false) ?? value
-        return folded.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let jp = StationDirectory.japaneseName(for: value) { return jp }
+        let folded = (value.applyingTransform(.stripDiacritics, reverse: false) ?? value)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Yahoo resolves some English names to the wrong station
+        // (Yokohama -> Hazawa-Yokohama-Kokudai). Map known ones.
+        let known: [String: String] = [
+            "yokohama": "横浜", "hinodecho": "日ノ出町",
+            "wadamachi": "和田町", "hoshikawa": "星川",
+            "tennocho": "天王町", "nishi-yokohama": "西横浜",
+            "sakuragicho": "桜木町", "kannai": "関内",
+            "shin-yokohama": "新横浜", "tsurumi": "鶴見",
+            "kawasaki": "川崎", "shinagawa": "品川",
+            "tokyo": "東京", "shibuya": "渋谷", "shinjuku": "新宿",
+        ]
+        return known[folded.lowercased()] ?? folded
     }
 
     private struct YahooPage: Decodable {
@@ -388,7 +431,7 @@ enum TransitService {
         struct PageProps: Decodable { let naviSearchParam: Navi? }
         struct Navi: Decodable { let featureInfoList: [Feature]? }
         struct Feature: Decodable {
-            let summaryInfo: Summary
+            let summaryInfo: Summary?
             let edgeInfoList: [Edge]?
         }
         struct Summary: Decodable {
@@ -406,6 +449,8 @@ enum TransitService {
             let railName: String?
             let railNameExcludingDestination: String?
             let destination: String?
+            let timeInfo: [TimeInfo]?
+            struct TimeInfo: Decodable { let time: String?; let type: Int? }
         }
         let props: Props
     }
@@ -433,8 +478,8 @@ enum TransitService {
         }
         // Latest departure that still arrives by the target.
         let candidates = features.compactMap { feature -> (YahooPage.Feature, Date, Date)? in
-            guard let dep = stamp(feature.summaryInfo.calendarData?.startTime),
-                  let arr = stamp(feature.summaryInfo.calendarData?.endTime)
+            guard let dep = stamp(feature.summaryInfo?.calendarData?.startTime),
+                  let arr = stamp(feature.summaryInfo?.calendarData?.endTime)
             else { return nil }
             return (feature, dep, arr)
         }
@@ -443,6 +488,40 @@ enum TransitService {
         else { return nil }
         let edges = best.0.edgeInfoList ?? []
         let first = edges.first
+        // Legs: edge i departs its station (timeInfo type 1, or 3 at
+        // origin) on its line, arrives at edge i+1 station (type 2,
+        // or 3 at destination). Dates anchored to departure day.
+        func legDate(_ hhmm: String?, near anchor: Date) -> Date? {
+            guard let hhmm else { return nil }
+            let parts = hhmm.split(separator: ":").compactMap { Int($0) }
+            guard parts.count == 2 else { return nil }
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+            var c = cal.dateComponents([.year, .month, .day], from: anchor)
+            c.hour = parts[0]; c.minute = parts[1]
+            guard var date = cal.date(from: c) else { return nil }
+            if date < anchor.addingTimeInterval(-6 * 3600) {
+                date = date.addingTimeInterval(24 * 3600) // past midnight
+            }
+            return date
+        }
+        var legs: [Plan.Leg] = []
+        if edges.count >= 2 {
+            for i in 0..<(edges.count - 1) {
+                let e = edges[i], next = edges[i + 1]
+                let depText = e.timeInfo?.first { $0.type == 1 }?.time
+                    ?? e.timeInfo?.first?.time
+                let arrText = next.timeInfo?.first { $0.type == 2 }?.time
+                    ?? next.timeInfo?.last?.time
+                guard let dep = legDate(depText, near: best.1),
+                      let arr = legDate(arrText, near: dep) else { continue }
+                legs.append(Plan.Leg(
+                    fromStation: e.stationName ?? homeStation,
+                    lineName: e.railNameExcludingDestination ?? e.railName ?? "train",
+                    headsign: e.destination, departure: dep,
+                    toStation: next.stationName ?? workStation, arrival: arr))
+            }
+        }
         let line = first?.railNameExcludingDestination ?? first?.railName ?? "train"
         return Plan(
             shiftID: shiftID.uuidString, shiftStart: shiftStart,
@@ -453,8 +532,9 @@ enum TransitService {
             departureStation: first?.stationName ?? homeStation,
             arrival: best.2, fetchedAt: Date(), encodedPolyline: nil,
             bufferMinutes: bufferMinutes,
-            transferCount: Int(best.0.summaryInfo.transferCount ?? ""),
-            headsign: first?.destination)
+            transferCount: Int(best.0.summaryInfo?.transferCount ?? ""),
+            headsign: first?.destination,
+            legs: legs.isEmpty ? nil : legs)
     }
 
     private static func waypoint(for station: String) -> RoutesRequest.Waypoint {
