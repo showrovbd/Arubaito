@@ -1,17 +1,11 @@
 import Foundation
 
-/// Real-time transit via the Google Routes API, using
-/// Showrov's OWN API key (entered in Settings, stored in
-/// UserDefaults — never shipped in the app, never sent anywhere
-/// except to Google's Routes endpoint).
-///
-/// Flow: `refreshUpcoming` (app launch / foreground) fetches plans
-/// for shifts in the next 7 days and caches them in UserDefaults.
-/// The synchronous paths (ReminderManager scheduling, widget
-/// snapshot, Today card) read the cache only, so scheduling never
-/// blocks on the network. Without a key, or on any API error, the
-/// cache simply has no plan and callers fall back to the
-/// travel-minutes logic.
+/// Exact-train commute via Yahoo! Transit (temporary provider,
+/// no API key): one polite arrival-time search per upcoming shift
+/// (type=4), parsing the page's __NEXT_DATA__ JSON. If Yahoo
+/// changes its page, parsing fails silently and callers fall back
+/// to travel-minutes reminders. Plans cache in UserDefaults;
+/// synchronous paths read cache only.
 enum TransitService {
 
     static let apiKeyKey = "settings.googleMapsAPIKey"
@@ -21,7 +15,7 @@ enum TransitService {
     static let lastFetchKey = "settings.transitLastFetch"
     // v3: plans use arrivalTime = shiftStart - buffer, exact Place ID
     // waypoints, preferred full line names, and cache buffer/transfer fields.
-    private static let cacheKey = "settings.transitCache.v3"
+    private static let cacheKey = "settings.transitCache.v4.yahoo"
     private static let stationPlaceIDsKey = "settings.stationPlaceIDs"
 
     static var apiKey: String {
@@ -185,13 +179,7 @@ enum TransitService {
     static func testRoute(homeStation: String, workStation: String,
                           arrival: Date,
                           bufferMinutes: Int) async -> Result<Plan, TransitError> {
-        guard hasKey else {
-            recordFetch(success: false,
-                        messageEN: TransitError.noKey.messageEN,
-                        messageBN: TransitError.noKey.messageBN)
-            return .failure(.noKey)
-        }
-        return await fetchPlanResult(
+        await fetchPlanResult(
             shiftID: UUID(), shiftStart: arrival,
             homeStation: homeStation, workStation: workStation,
             bufferMinutes: bufferMinutes)
@@ -202,8 +190,7 @@ enum TransitService {
     static func cachedPlan(shiftID: UUID, shiftStart: Date,
                            workStation: String? = nil,
                            bufferMinutes: Int? = nil) -> Plan? {
-        guard hasKey,
-              let plan = loadCache()[shiftID.uuidString],
+        guard let plan = loadCache()[shiftID.uuidString],
               abs(plan.shiftStart.timeIntervalSince(shiftStart)) < 60
         else { return nil }
         let currentHome = homeStation
@@ -245,7 +232,6 @@ enum TransitService {
     /// Throttled: matching plans fetched <30 min ago are kept as-is.
     @MainActor
     static func refreshUpcoming(shifts: [Shift]) async -> Bool {
-        guard hasKey else { return false }
         let home = homeStation
         guard !home.isEmpty else { return false }
         let now = Date()
@@ -322,143 +308,153 @@ enum TransitService {
             bufferMinutes: bufferMinutes).get()
     }
 
-    /// Same call as `fetchPlan`, but keeps the failure reason and
-    /// records it as the last-fetch status either way.
+    /// Yahoo! Transit arrival search (type=4 = 到着). Target
+    /// arrival = shift start − buffer. Picks the latest departure
+    /// arriving by the target. One request per shift; failures are
+    /// silent for scheduling (fallback reminder) and plain in test.
     private static func fetchPlanResult(
         shiftID: UUID, shiftStart: Date,
         homeStation: String, workStation: String,
         bufferMinutes: Int
     ) async -> Result<Plan, TransitError> {
         func fail(_ error: TransitError) -> Result<Plan, TransitError> {
-            recordFetch(success: false,
-                        messageEN: error.messageEN,
+            recordFetch(success: false, messageEN: error.messageEN,
                         messageBN: error.messageBN)
             return .failure(error)
         }
-        guard let url = URL(
-            string: "https://routes.googleapis.com/directions/v2:computeRoutes")
-        else { return fail(.network("bad URL")) }
-
         let safeBuffer = max(0, bufferMinutes)
-        // Ask Google for a train that arrives `safeBuffer` minutes BEFORE
-        // the shift starts so the user actually reaches work on time
-        // (instead of arriving at 16:59 for a 17:00 shift).
-        let targetArrival = shiftStart.addingTimeInterval(-Double(safeBuffer * 60))
-        let body = RoutesRequest(
-            origin: Self.waypoint(for: homeStation),
-            destination: Self.waypoint(for: workStation),
-            travelMode: "TRANSIT",
-            arrivalTime: isoPlainFormatter.string(from: targetArrival),
-            languageCode: "en",
-            regionCode: "jp")
-
+        let target = shiftStart.addingTimeInterval(-Double(safeBuffer * 60))
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: target)
+        var comps = URLComponents()
+        comps.scheme = "https"; comps.host = "transit.yahoo.co.jp"
+        comps.path = "/search/result"
+        comps.queryItems = [
+            .init(name: "from", value: yahooStationName(homeStation)),
+            .init(name: "to", value: yahooStationName(workStation)),
+            .init(name: "y", value: "\(c.year ?? 2026)"),
+            .init(name: "m", value: "\(c.month ?? 1)"),
+            .init(name: "d", value: "\(c.day ?? 1)"),
+            .init(name: "hh", value: "\(c.hour ?? 0)"),
+            .init(name: "m1", value: "\((c.minute ?? 0) / 10)"),
+            .init(name: "m2", value: "\((c.minute ?? 0) % 10)"),
+            .init(name: "type", value: "4"), // arrival-time search
+        ]
+        guard let url = comps.url else { return fail(.network("bad URL")) }
         var request = URLRequest(url: url)
-        request.httpMethod = "POST"
         request.timeoutInterval = 15
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
-        request.setValue(
-            "routes.legs.steps.travelMode,"
-                + "routes.legs.steps.staticDuration,"
-                + "routes.legs.steps.transitDetails,"
-                + "routes.polyline.encodedPolyline",
-            forHTTPHeaderField: "X-Goog-FieldMask")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("ja", forHTTPHeaderField: "Accept-Language")
         do {
-            request.httpBody = try JSONEncoder().encode(body)
             let (data, response) = try await URLSession.shared.data(for: request)
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard statusCode == 200 else {
-                return fail(googleError(statusCode: statusCode, data: data))
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200, let html = String(data: data, encoding: .utf8),
+                  let plan = parseYahoo(html: html, shiftID: shiftID,
+                                        shiftStart: shiftStart,
+                                        homeStation: homeStation,
+                                        workStation: workStation,
+                                        bufferMinutes: safeBuffer, target: target)
+            else {
+                return fail(status == 200 ? .noRoute
+                            : .http(status: status, message: "Yahoo Transit"))
             }
-            let decoded = try JSONDecoder().decode(RoutesResponse.self, from: data)
-            guard let route = decoded.routes?.first,
-                  let steps = route.legs?.first?.steps,
-                  !steps.isEmpty
-            else { return fail(.noRoute) }
-            let encodedPolyline = route.polyline?.encodedPolyline
-
-            // First transit step = the train to catch; walking
-            // steps before it are the walk to the station. Routes
-            // API legs have no start/end timestamps, so destination
-            // arrival is the last transit arrival plus any walking
-            // steps after it.
-            var walkSecondsBeforeFirstTrain = 0.0
-            var firstTrain: (departure: Date, line: String, station: String, headsign: String?)?
-            var transitStepCount = 0
-            var lastTransitArrival: Date?
-            var walkSecondsAfterLastTrain = 0.0
-
-            for step in steps {
-                if step.travelMode == "TRANSIT",
-                   let details = step.transitDetails,
-                   let stopDetails = details.stopDetails,
-                   let departure = parseTimestamp(stopDetails.departureTime),
-                   let stepArrival = parseTimestamp(stopDetails.arrivalTime) {
-                    transitStepCount += 1
-                    if firstTrain == nil {
-                        // In Japan `nameShort` is often a code like "KK" or "JY";
-                        // prefer the readable full line `name` first.
-                        let cleanHeadsign = details.headsign?
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        let line = [details.transitLine?.name,
-                                    details.transitLine?.nameShort,
-                                    cleanHeadsign]
-                            .compactMap { $0?.trimmingCharacters(
-                                in: .whitespacesAndNewlines) }
-                            .first { !$0.isEmpty } ?? "train"
-                        firstTrain = (
-                            departure: departure,
-                            line: line,
-                            station: stopDetails.departureStop?.name
-                                ?? homeStation,
-                            headsign: (cleanHeadsign?.isEmpty == false && cleanHeadsign != line)
-                                ? cleanHeadsign : nil)
-                    }
-                    lastTransitArrival = stepArrival
-                    walkSecondsAfterLastTrain = 0
-                } else if firstTrain == nil {
-                    walkSecondsBeforeFirstTrain += parseDuration(step.staticDuration)
-                } else if lastTransitArrival != nil {
-                    walkSecondsAfterLastTrain += parseDuration(step.staticDuration)
-                }
-            }
-
-            guard let firstTrain, let lastTransitArrival else {
-                // Walking-only route: no train to catch.
-                return fail(.noRoute)
-            }
-            // When origin is the station itself, Google returns 0s walk;
-            // keep a 5-min gate/platform cushion so leaveBy never equals
-            // the train departure minute.
-            let walkBefore = walkSecondsBeforeFirstTrain >= 60
-                ? walkSecondsBeforeFirstTrain : Double(5 * 60)
-            let leaveBy = firstTrain.departure.addingTimeInterval(-walkBefore)
-            let plan = Plan(
-                shiftID: shiftID.uuidString,
-                shiftStart: shiftStart,
-                homeStation: homeStation,
-                workStation: workStation,
-                leaveBy: leaveBy,
-                trainDeparture: firstTrain.departure,
-                lineName: firstTrain.line,
-                departureStation: firstTrain.station,
-                arrival: lastTransitArrival.addingTimeInterval(
-                    walkSecondsAfterLastTrain),
-                fetchedAt: Date(),
-                encodedPolyline: encodedPolyline,
-                bufferMinutes: safeBuffer,
-                transferCount: max(0, transitStepCount - 1),
-                headsign: firstTrain.headsign)
-            recordFetch(
-                success: true,
-                messageEN: "OK — \(plan.summary), arrive \(hhmm(plan.arrival))",
-                messageBN: "ঠিক আছে — \(plan.summary), পৌঁছাবে \(hhmm(plan.arrival))")
+            recordFetch(success: true,
+                        messageEN: "OK — \(plan.summary), arrive \(hhmm(plan.arrival))",
+                        messageBN: "ঠিক আছে — \(plan.summary), পৌঁছাবে \(hhmm(plan.arrival))")
             return .success(plan)
-        } catch let error as URLError {
-            return fail(.network(error.localizedDescription))
         } catch {
             return fail(.network(error.localizedDescription))
         }
+    }
+
+    /// "Hinodechō Station" / "Yokohama, Kanagawa" -> Yahoo-friendly
+    /// bare name ("Hinodecho" / "Yokohama"); Japanese names pass.
+    static func yahooStationName(_ name: String) -> String {
+        var value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let comma = value.firstIndex(of: ",") {
+            value = String(value[..<comma])
+        }
+        for suffix in [" Station", " station", " Sta.", " sta."] {
+            if value.hasSuffix(suffix) { value = String(value.dropLast(suffix.count)) }
+        }
+        let folded = value.applyingTransform(.stripDiacritics, reverse: false) ?? value
+        return folded.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private struct YahooPage: Decodable {
+        struct Props: Decodable { let pageProps: PageProps }
+        struct PageProps: Decodable { let naviSearchParam: Navi? }
+        struct Navi: Decodable { let featureInfoList: [Feature]? }
+        struct Feature: Decodable {
+            let summaryInfo: Summary
+            let edgeInfoList: [Edge]?
+        }
+        struct Summary: Decodable {
+            let departureTime: String?
+            let arrivalTime: String?
+            let transferCount: String?
+            let calendarData: CalendarData?
+        }
+        struct CalendarData: Decodable {
+            let startTime: String?
+            let endTime: String?
+        }
+        struct Edge: Decodable {
+            let stationName: String?
+            let railName: String?
+            let railNameExcludingDestination: String?
+            let destination: String?
+        }
+        let props: Props
+    }
+
+    private static func parseYahoo(html: String, shiftID: UUID,
+                                   shiftStart: Date, homeStation: String,
+                                   workStation: String, bufferMinutes: Int,
+                                   target: Date) -> Plan? {
+        guard let marker = html.range(of: "__NEXT_DATA__"),
+              let open = html.range(of: ">", range: marker.upperBound..<html.endIndex),
+              let close = html.range(of: "</script>", range: open.upperBound..<html.endIndex),
+              let json = String(html[open.upperBound..<close.lowerBound]).data(using: .utf8),
+              let page = try? JSONDecoder().decode(YahooPage.self, from: json),
+              let features = page.props.pageProps.naviSearchParam?.featureInfoList,
+              !features.isEmpty
+        else { return nil }
+
+        func stamp(_ value: String?) -> Date? {
+            guard let value else { return nil }
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "Asia/Tokyo")
+            f.dateFormat = "yyyyMMdd'T'HHmmss"
+            return f.date(from: value)
+        }
+        // Latest departure that still arrives by the target.
+        let candidates = features.compactMap { feature -> (YahooPage.Feature, Date, Date)? in
+            guard let dep = stamp(feature.summaryInfo.calendarData?.startTime),
+                  let arr = stamp(feature.summaryInfo.calendarData?.endTime)
+            else { return nil }
+            return (feature, dep, arr)
+        }
+        guard let best = candidates.filter({ $0.2 <= target.addingTimeInterval(59) })
+            .max(by: { $0.1 < $1.1 }) ?? candidates.first
+        else { return nil }
+        let edges = best.0.edgeInfoList ?? []
+        let first = edges.first
+        let line = first?.railNameExcludingDestination ?? first?.railName ?? "train"
+        return Plan(
+            shiftID: shiftID.uuidString, shiftStart: shiftStart,
+            homeStation: homeStation, workStation: workStation,
+            // 5-min station cushion; walk time is in travel fallback.
+            leaveBy: best.1.addingTimeInterval(-5 * 60),
+            trainDeparture: best.1, lineName: line,
+            departureStation: first?.stationName ?? homeStation,
+            arrival: best.2, fetchedAt: Date(), encodedPolyline: nil,
+            bufferMinutes: bufferMinutes,
+            transferCount: Int(best.0.summaryInfo.transferCount ?? ""),
+            headsign: first?.destination)
     }
 
     private static func waypoint(for station: String) -> RoutesRequest.Waypoint {
