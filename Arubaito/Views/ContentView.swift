@@ -143,7 +143,6 @@ struct ContentView: View {
     /// reschedule reminders + widget snapshot with exact times.
     /// No key / API error = silently keep travel-minutes fallback.
     private func refreshTransitPlans() {
-        guard TransitService.hasKey else { return }
         Task { @MainActor in
             let shifts = (try? modelContext.fetch(
                 FetchDescriptor<Shift>(sortBy: [SortDescriptor(\.start)]))) ?? []
