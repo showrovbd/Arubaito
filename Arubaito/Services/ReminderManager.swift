@@ -173,7 +173,18 @@ enum ReminderManager {
     /// our old pending requests are removed first, and if calls
     /// overlap only the latest one is applied.
     static func reschedule(shifts: [Shift], workplaces: [Workplace],
-                           settings: Settings) {
+                           settings: Settings, refreshWeather: Bool = true) {
+        // Weather goes into work-day / leave-home bodies. Schedule
+        // now with the cache, then if a fresh forecast lands,
+        // reschedule once so bodies pick it up.
+        if refreshWeather, WeatherService.cacheIsStale {
+            Task { @MainActor in
+                if await WeatherService.shared.refreshIfNeeded() {
+                    reschedule(shifts: shifts, workplaces: workplaces,
+                               settings: settings, refreshWeather: false)
+                }
+            }
+        }
         // Build all content now, on the caller's thread: the pending-
         // requests callback below runs on a background queue and must
         // not touch SwiftData models.
@@ -324,6 +335,9 @@ enum ReminderManager {
         if let pay = expectedPay(shift: shift), pay > 0 {
             body += ", expected \(MoneyFormatter.string(pay, symbol: settings.currencySymbol))"
         }
+        if let weather = WeatherService.cachedDay(for: shift.start) {
+            body += ". \(weather.notificationText)"
+        }
         return candidate(
             id: "\(idPrefix)workday-\(shift.id.uuidString)",
             title: "Work \(dayWord)",
@@ -356,7 +370,7 @@ enum ReminderManager {
         if let url = mapsURL(homeStation: homeStation, workStation: workStation) {
             userInfo[mapsURLUserInfoKey] = url.absoluteString
         }
-        let body: String
+        var body: String
         if let plan {
             body = "\(plan.summary) for \(workplace.name) "
                 + "(shift \(hhmm(shift.start)))"
@@ -364,6 +378,9 @@ enum ReminderManager {
             body = "Leave by \(hhmm(leaveByDate)) — train from \(homeStation) "
                 + "to \(workStation) for \(workplace.name) "
                 + "(shift \(hhmm(shift.start)))"
+        }
+        if let weather = WeatherService.cachedDay(for: shift.start) {
+            body += ". \(weather.notificationText)"
         }
         return candidate(
             id: "\(idPrefix)leave-\(shift.id.uuidString)",

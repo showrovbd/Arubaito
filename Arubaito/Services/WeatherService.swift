@@ -32,6 +32,15 @@ final class WeatherService: ObservableObject {
             default: return "🌤️"
             }
         }
+
+        /// One-line summary for notification bodies, e.g.
+        /// "☀️ 12°/4° rain 10%" / "🌧️ 9°/5° rain 80% — take an umbrella".
+        var notificationText: String {
+            var text = "\(emoji) \(Int(tempMax.rounded()))°/\(Int(tempMin.rounded()))°"
+                + " rain \(rainPercent)%"
+            if rainPercent >= 50 { text += " — take an umbrella ☂️" }
+            return text
+        }
     }
 
     @Published private(set) var days: [String: Day] = [:]
@@ -57,6 +66,40 @@ final class WeatherService: ObservableObject {
     }
 
     func day(for date: Date) -> Day? { days[Self.key(for: date)] }
+
+    /// Cache keys, also read nonisolated below.
+    static let cacheKeyStatic = "weather.cache.v2"
+    static let cacheDateKeyStatic = "weather.cacheDate.v2"
+
+    /// Cached forecast for a date, readable from any thread (the
+    /// notification scheduler is not main-actor isolated). Reads the
+    /// UserDefaults cache the service maintains; nil if none yet.
+    nonisolated static func cachedDay(for date: Date) -> Day? {
+        guard let data = UserDefaults.standard.data(forKey: cacheKeyStatic),
+              let cached = try? JSONDecoder().decode([String: Day].self, from: data)
+        else { return nil }
+        return cached[key(for: date)]
+    }
+
+    /// True when the cache is missing or older than 3 hours.
+    nonisolated static var cacheIsStale: Bool {
+        guard let last = UserDefaults.standard.object(forKey: cacheDateKeyStatic) as? Date,
+              UserDefaults.standard.data(forKey: cacheKeyStatic) != nil
+        else { return true }
+        return Date().timeIntervalSince(last) >= 3 * 3600
+    }
+
+    /// Fetch fresh weather if the cache is stale. Returns true when
+    /// new data was stored (callers may want to reschedule
+    /// notifications so their bodies pick the weather up).
+    func refreshIfNeeded() async -> Bool {
+        guard !isFetching, Self.cacheIsStale else { return false }
+        isFetching = true
+        defer { isFetching = false }
+        let before = lastFetch
+        await fetch()
+        return lastFetch != before
+    }
 
     func loadIfNeeded() {
         guard !isFetching else { return }
