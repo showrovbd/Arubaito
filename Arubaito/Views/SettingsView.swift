@@ -192,8 +192,8 @@ struct SettingsView: View {
                     Text(auth.statusText)
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(L.t("Login saves your shifts and settings to the server, so a new phone can restore them. Payslip photos stay on this phone.",
-                         "লগইন করলে শিফট আর সেটিংস সার্ভারে সেভ হবে, নতুন ফোনে ফিরিয়ে আনা যাবে। পে-স্লিপের ছবি এই ফোনেই থাকবে।"))
+                Text(L.t("Login saves your shifts and settings to the server, so a new phone can restore them. Payslip photos sync too.",
+                         "লগইন করলে শিফট আর সেটিংস সার্ভারে সেভ হবে, নতুন ফোনে ফিরিয়ে আনা যাবে। পে-স্লিপের ছবিও sync হবে।"))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Label(L.t("Google login: setup needed", "Google লগইন: সেটআপ বাকি"),

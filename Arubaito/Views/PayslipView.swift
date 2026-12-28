@@ -26,6 +26,8 @@ struct PayslipView: View {
     @State private var workplaceName = ""
     @State private var isReading = false
     @State private var viewing: PayslipRecord?
+    @State private var items = PayslipAnalyzer.Items()
+    @State private var acceptWageUpdate = false
 
     var body: some View {
         Form {
@@ -79,6 +81,7 @@ struct PayslipView: View {
                                        value: (diff >= 0 ? "+" : "")
                                            + MoneyFormatter.string(diff, symbol: currencySymbol))
                     }
+                    analysisSection
                     Button {
                         save()
                     } label: {
@@ -152,6 +155,29 @@ struct PayslipView: View {
                             .font(.headline)
                         Text(L.t("Net \(MoneyFormatter.string(record.netAmount, symbol: currencySymbol)) · Expected \(MoneyFormatter.string(record.expectedAmount, symbol: currencySymbol))",
                                  "হাতে \(MoneyFormatter.string(record.netAmount, symbol: currencySymbol)) · হিসাব \(MoneyFormatter.string(record.expectedAmount, symbol: currencySymbol))"))
+                        if let data = record.analysisJSON.data(using: .utf8),
+                           let saved = try? JSONDecoder().decode(
+                               PayslipAnalyzer.Analysis.self, from: data),
+                           !saved.rows.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(L.t("Analysis (slip vs app)", "বিশ্লেষণ (স্লিপ বনাম app)"))
+                                    .font(.subheadline.weight(.semibold))
+                                ForEach(saved.rows) { row in
+                                    HStack {
+                                        Text(row.label).font(.caption)
+                                        Spacer()
+                                        Text(row.isHours
+                                             ? String(format: "%.1fh / %.1fh", row.slip, row.estimate)
+                                             : "\(MoneyFormatter.string(row.slip, symbol: currencySymbol)) / \(MoneyFormatter.string(row.estimate, symbol: currencySymbol))")
+                                            .font(.caption).monospacedDigit()
+                                    }
+                                }
+                                ForEach(saved.reasons, id: \.self) { reason in
+                                    Text("• " + reason)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                         if !record.ocrText.isEmpty {
                             Text(record.ocrText)
                                 .font(.caption).foregroundStyle(.secondary)
@@ -161,6 +187,77 @@ struct PayslipView: View {
                     .padding(16)
                 }
                 .navigationTitle(L.t("Payslip", "পে-স্লিপ"))
+            }
+        }
+    }
+
+    private var selectedPlace: Workplace? {
+        workplaces.first { $0.name == workplaceName }
+    }
+
+    private func period(for place: Workplace) -> (start: Date, end: Date) {
+        let cal = Calendar.current
+        let end = PaydayCalculator.closingDate(inMonthOf: monthDate, closingDay: place.closingDay)
+        let prevAnchor = cal.date(byAdding: .month, value: -1, to: end) ?? end
+        let prevClosing = PaydayCalculator.closingDate(inMonthOf: prevAnchor, closingDay: place.closingDay)
+        let start = cal.date(byAdding: .day, value: 1, to: prevClosing) ?? prevClosing
+        return (start, end)
+    }
+
+    private var estimateItems: PayslipAnalyzer.Items {
+        var total = PayslipAnalyzer.Items()
+        for place in workplaces where workplaceName.isEmpty || place.name == workplaceName {
+            let range = period(for: place)
+            let est = PayslipAnalyzer.estimate(place: place, shifts: shifts,
+                                               periodStart: range.start, periodEnd: range.end)
+            total.basic += est.basic; total.night += est.night
+            total.overtime += est.overtime; total.transport += est.transport
+            total.gross += est.gross; total.net += est.net; total.hours += est.hours
+            if selectedPlace != nil { total.hourlyWage = est.hourlyWage }
+        }
+        return total
+    }
+
+    private var analysis: PayslipAnalyzer.Analysis {
+        var slip = items
+        if let net = Double(netText.filter { $0.isNumber }) { slip.net = net }
+        return PayslipAnalyzer.analyze(slip: slip, estimate: estimateItems)
+    }
+
+    @ViewBuilder
+    private var analysisSection: some View {
+        let result = analysis
+        if !result.rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L.t("Analysis (slip vs app)", "বিশ্লেষণ (স্লিপ বনাম app)"))
+                    .font(.subheadline.weight(.semibold))
+                ForEach(result.rows) { row in
+                    HStack {
+                        Text(row.label).font(.caption)
+                        Spacer()
+                        Text(row.isHours
+                             ? String(format: "%.1fh / %.1fh", row.slip, row.estimate)
+                             : "\(MoneyFormatter.string(row.slip, symbol: currencySymbol)) / \(MoneyFormatter.string(row.estimate, symbol: currencySymbol))")
+                            .font(.caption).monospacedDigit()
+                        Text(row.isHours
+                             ? String(format: "%+.1fh", row.diff)
+                             : (row.diff >= 0 ? "+" : "") + MoneyFormatter.string(row.diff, symbol: currencySymbol))
+                            .font(.caption.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(abs(row.diff) < 1 ? Color.secondary
+                                             : (row.diff > 0 ? Color.green : Color.red))
+                    }
+                }
+                ForEach(result.reasons, id: \.self) { reason in
+                    Text("• " + reason).font(.caption).foregroundStyle(.secondary)
+                }
+                if let place = selectedPlace, result.wageFound > 0,
+                   abs(result.wageFound - result.wageInApp) >= 1 {
+                    Toggle(isOn: $acceptWageUpdate) {
+                        Text(L.t("Update wage to \(MoneyFormatter.string(result.wageFound, symbol: currencySymbol))/h from this period",
+                                 "এই period থেকে wage \(MoneyFormatter.string(result.wageFound, symbol: currencySymbol))/h করো"))
+                            .font(.caption)
+                    }
+                }
             }
         }
     }
@@ -209,8 +306,36 @@ struct PayslipView: View {
             netAmount: net,
             grossAmount: grossAmount,
             expectedAmount: expectedAmount)
+        record.basicPay = items.basic
+        record.nightPay = items.night
+        record.overtimePay = items.overtime
+        record.transportPay = items.transport
+        record.taxAmount = items.tax
+        record.workHours = items.hours
+        record.hourlyWageFound = items.hourlyWage
+        if let data = try? JSONEncoder().encode(analysis) {
+            record.analysisJSON = String(data: data, encoding: .utf8) ?? ""
+        }
         modelContext.insert(record)
+        // Learn + wage auto-adjust, only for a single workplace.
+        if let place = selectedPlace {
+            let learned = PayslipAnalyzer.learnedFactor(
+                current: place.payslipAdjustmentFactor,
+                samples: place.payslipAdjustmentSamples,
+                net: net, expected: expectedAmount)
+            place.payslipAdjustmentFactor = learned.factor
+            place.payslipAdjustmentSamples = learned.samples
+            if acceptWageUpdate, items.hourlyWage > 0,
+               abs(items.hourlyWage - place.hourlyRate(on: period(for: place).end)) >= 1 {
+                let rate = WageRate(amount: items.hourlyWage,
+                                    effectiveFrom: period(for: place).start,
+                                    workplace: place)
+                modelContext.insert(rate)
+            }
+        }
         try? modelContext.save()
+        items = PayslipAnalyzer.Items()
+        acceptWageUpdate = false
         draftImage = nil
         netText = ""
         ocrText = ""
@@ -224,9 +349,10 @@ struct PayslipView: View {
         isReading = true
         let text = await Self.recognizeText(in: image)
         ocrText = text
-        let amounts = Self.extractAmounts(from: text)
-        if let net = amounts.net { netText = String(Int(net)) }
-        grossAmount = amounts.gross ?? 0
+        items = PayslipAnalyzer.extract(from: text)
+        if items.net > 0 { netText = String(Int(items.net)) }
+        grossAmount = items.gross
+        acceptWageUpdate = false
         isReading = false
     }
 

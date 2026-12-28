@@ -18,6 +18,16 @@ final class PayslipRecord {
     /// What the app expected for that salary month when saved.
     var expectedAmount: Double
     var createdAt: Date
+    // OCR item breakdown (additive, defaulted for migration safety).
+    var basicPay: Double = 0
+    var nightPay: Double = 0
+    var overtimePay: Double = 0
+    var transportPay: Double = 0
+    var taxAmount: Double = 0
+    var workHours: Double = 0
+    var hourlyWageFound: Double = 0
+    /// JSON of the per-item analysis shown when saved.
+    var analysisJSON: String = ""
 
     init(monthKey: String, workplaceName: String, photoData: Data?,
          ocrText: String, netAmount: Double, grossAmount: Double,

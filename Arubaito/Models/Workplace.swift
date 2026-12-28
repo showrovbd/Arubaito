@@ -96,6 +96,11 @@ final class Workplace {
     var travelMinutes: Int = 0
     var bufferMinutes: Int = 10
 
+    // Payslip-learned correction: net/expected factor blended over
+    // saved payslips (1 = no correction yet).
+    var payslipAdjustmentFactor: Double = 1
+    var payslipAdjustmentSamples: Int = 0
+
     @Relationship(deleteRule: .nullify, inverse: \Shift.workplace)
     var shifts: [Shift] = []
 
