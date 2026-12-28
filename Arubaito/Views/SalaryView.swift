@@ -37,6 +37,8 @@ struct SalaryView: View {
         let id: UUID
         let place: Workplace
         let amount: Double
+        let adjustedAmount: Double
+        let adjustmentFactor: Double
         let shiftCount: Int
         let hours: Double
         let payday: PaydayCalculator.PaydayInfo
@@ -121,8 +123,15 @@ struct SalaryView: View {
             // Month view shows that period's range/payday; year view
             // shows the next upcoming payday instead.
             let info = period == .month ? lastInfo : PaydayCalculator.nextPayday(for: place)
+            // Payslip-learned correction applies to current/future
+            // month estimates only, never rewriting past months.
+            let isCurrentOrFuture = displayedMonth >= cal.startOfMonth(for: now)
+            let factor = (period == .month && isCurrentOrFuture
+                          && place.payslipAdjustmentSamples > 0)
+                ? place.payslipAdjustmentFactor : 1
             rows.append(WorkplaceRowData(
                 id: place.id, place: place, amount: amount,
+                adjustedAmount: amount * factor, adjustmentFactor: factor,
                 shiftCount: count, hours: hours,
                 payday: info,
                 paydayText: PaydayCalculator.describe(info, symbol: currencySymbol)))
@@ -144,7 +153,7 @@ struct SalaryView: View {
             hasBonuses = true
         }
 
-        let total = rows.reduce(0) { $0 + $1.amount } + bonusTotal
+        let total = rows.reduce(0) { $0 + $1.adjustedAmount } + bonusTotal
         return SalaryData(
             total: total,
             goal: period == .month ? monthlyGoal : monthlyGoal * 12,
@@ -310,7 +319,7 @@ struct SalaryView: View {
                 Circle().fill(row.place.color).frame(width: 10, height: 10)
                 Text(row.place.name).font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(MoneyFormatter.string(row.amount, symbol: currencySymbol))
+                Text(MoneyFormatter.string(row.adjustedAmount, symbol: currencySymbol))
                     .font(.subheadline.weight(.bold))
                     .refValuePill()
             }
@@ -318,6 +327,11 @@ struct SalaryView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text(row.paydayText)
                 .font(.caption).foregroundStyle(.secondary)
+            if row.adjustmentFactor != 1 {
+                Text(L.t("Adjusted ×\(String(format: "%.3f", row.adjustmentFactor)) from payslips (raw \(MoneyFormatter.string(row.amount, symbol: currencySymbol)))",
+                         "পে-স্লিপ থেকে adjusted ×\(String(format: "%.3f", row.adjustmentFactor)) (raw \(MoneyFormatter.string(row.amount, symbol: currencySymbol)))"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
