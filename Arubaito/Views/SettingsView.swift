@@ -592,7 +592,10 @@ struct SettingsView: View {
                     homeStation: home, workStation: workStation) {
                     userInfo[ReminderManager.mapsURLUserInfoKey] = url.absoluteString
                 }
-                let body = "\(plan.summary) for \(workplaceName)"
+                var body = "\(plan.summary) for \(workplaceName)"
+                if let weather = WeatherService.cachedDay(for: arrival) {
+                    body += ". \(weather.notificationText)"
+                }
                 ReminderManager.scheduleTestNotification(
                     id: "train", title: "Leave home soon (test)",
                     body: body, delaySeconds: 10,
@@ -617,12 +620,17 @@ struct SettingsView: View {
     /// using the next real shift when there is one.
     private func testReminder() {
         let now = Date()
-        let body: String
+        var body: String
+        var weatherDate = now
         if let next = shifts.first(where: { $0.end > now && !$0.isPaidLeave }) {
             body = "Work today: \(next.displayName) "
                 + "\(TransitService.hhmm(next.start))-\(TransitService.hhmm(next.end))"
+            weatherDate = next.start
         } else {
             body = "Work today: Konbini 17:00-22:00 (test)"
+        }
+        if let weather = WeatherService.cachedDay(for: weatherDate) {
+            body += ". \(weather.notificationText)"
         }
         ReminderManager.scheduleTestNotification(
             id: "reminder", title: "Work today (test)",

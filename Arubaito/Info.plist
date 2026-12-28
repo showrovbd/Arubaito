@@ -22,6 +22,25 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Explicit icon declaration: with a custom Info.plist
+	     (GENERATE_INFOPLIST_FILE=NO) actool's generated
+	     CFBundleIcons may not be merged, leaving notifications /
+	     Home Screen with the placeholder grid icon. -->
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+				<string>AppIcon40x40</string>
+				<string>AppIcon29x29</string>
+				<string>AppIcon20x20</string>
+			</array>
+		</dict>
+	</dict>
 	<!-- Deep links: arubaito://voice-add, arubaito://add-shift,
 	     arubaito://today, arubaito://salary -->
 	<key>CFBundleURLTypes</key>
