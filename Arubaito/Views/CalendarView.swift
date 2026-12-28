@@ -549,7 +549,7 @@ struct CalendarView: View {
                             Image(systemName: "tram.fill")
                                 .foregroundStyle(DS.accentDark)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(plan.summary)
+                                Text(plan.routeText)
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(.primary)
                                     .multilineTextAlignment(.leading)
