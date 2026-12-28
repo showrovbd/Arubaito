@@ -1,11 +1,13 @@
 import Foundation
 import SwiftData
+import UIKit
 
 /// Whole-account sync to Supabase `public.app_data` (one JSON payload
 /// row per user, RLS own-row). Local-first: sync is manual or on
 /// sign-in, failures only change the status line, never block the app.
-/// Payslip PHOTOS are not uploaded (metadata only) — they stay on the
-/// phone. The Google Maps API key setting is also not synced.
+/// Payslip photos sync compressed (max 1200px, JPEG 0.6, ~200-400KB
+/// each, base64 in the payload; skipped if over ~1.5MB encoded).
+/// The Google Maps API key setting is not synced.
 @MainActor
 final class SyncService: ObservableObject {
     static let shared = SyncService()
@@ -67,7 +69,7 @@ final class SyncService: ObservableObject {
             let (_, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             statusText = (200...299).contains(code)
-                ? "Synced \(Self.timeText()). Payslip photos stay on this phone."
+                ? "Synced \(Self.timeText())."
                 : "Sync failed (server \(code)). Data is safe on this phone."
         } catch {
             statusText = "Sync failed — check your connection. Data is safe on this phone."
@@ -157,6 +159,8 @@ final class SyncService: ObservableObject {
         var holidayPremiumEnabled: Bool; var holidayPremiumRate: Double
         var calcUnitMinutes: Int; var roundingRaw: String
         var workStation: String; var travelMinutes: Int; var bufferMinutes: Int
+        var payslipAdjustmentFactor: Double?
+        var payslipAdjustmentSamples: Int?
     }
     struct WageRateDTO: Codable {
         var id: UUID; var amount: Double; var effectiveFrom: Date; var workplaceID: UUID?
@@ -186,10 +190,36 @@ final class SyncService: ObservableObject {
         var createdAt: Date
     }
     struct PayslipDTO: Codable {
-        // Metadata only — photoData deliberately excluded.
         var id: UUID; var monthKey: String; var workplaceName: String
         var ocrText: String; var netAmount: Double; var grossAmount: Double
         var expectedAmount: Double; var createdAt: Date
+        // Optional for payloads written by older builds.
+        var photoBase64: String?
+        var basicPay: Double?; var nightPay: Double?; var overtimePay: Double?
+        var transportPay: Double?; var taxAmount: Double?
+        var workHours: Double?; var hourlyWageFound: Double?
+        var analysisJSON: String?
+    }
+
+    /// Downscale + recompress a payslip photo for sync. Returns nil
+    /// when missing or still too large after compression.
+    static func compressedPhotoBase64(_ data: Data?) -> String? {
+        guard let data, let image = UIImage(data: data) else { return nil }
+        let maxSide: CGFloat = 1200
+        let longest = max(image.size.width, image.size.height)
+        var output = image
+        if longest > maxSide {
+            let scale = maxSide / longest
+            let size = CGSize(width: image.size.width * scale,
+                              height: image.size.height * scale)
+            output = UIGraphicsImageRenderer(size: size).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+        }
+        guard let jpeg = output.jpegData(compressionQuality: 0.6) else { return nil }
+        let encoded = jpeg.base64EncodedString()
+        // ~1.5MB encoded cap keeps the whole payload reasonable.
+        return encoded.count <= 1_500_000 ? encoded : nil
     }
 
     // MARK: Export
@@ -208,7 +238,9 @@ final class SyncService: ObservableObject {
                 overtimeRate: w.overtimeRate, holidayPremiumEnabled: w.holidayPremiumEnabled,
                 holidayPremiumRate: w.holidayPremiumRate, calcUnitMinutes: w.calcUnitMinutes,
                 roundingRaw: w.roundingRaw, workStation: w.workStation,
-                travelMinutes: w.travelMinutes, bufferMinutes: w.bufferMinutes)
+                travelMinutes: w.travelMinutes, bufferMinutes: w.bufferMinutes,
+                payslipAdjustmentFactor: w.payslipAdjustmentFactor,
+                payslipAdjustmentSamples: w.payslipAdjustmentSamples)
         }
         payload.wageRates = try context.fetch(FetchDescriptor<WageRate>()).map {
             WageRateDTO(id: $0.id, amount: $0.amount, effectiveFrom: $0.effectiveFrom,
@@ -244,7 +276,13 @@ final class SyncService: ObservableObject {
             PayslipDTO(id: p.id, monthKey: p.monthKey, workplaceName: p.workplaceName,
                        ocrText: p.ocrText, netAmount: p.netAmount,
                        grossAmount: p.grossAmount, expectedAmount: p.expectedAmount,
-                       createdAt: p.createdAt)
+                       createdAt: p.createdAt,
+                       photoBase64: Self.compressedPhotoBase64(p.photoData),
+                       basicPay: p.basicPay, nightPay: p.nightPay,
+                       overtimePay: p.overtimePay, transportPay: p.transportPay,
+                       taxAmount: p.taxAmount, workHours: p.workHours,
+                       hourlyWageFound: p.hourlyWageFound,
+                       analysisJSON: p.analysisJSON)
         }
         payload.settings = Self.exportSettings()
         return payload
@@ -285,6 +323,8 @@ final class SyncService: ObservableObject {
             w.calcUnitMinutes = dto.calcUnitMinutes; w.roundingRaw = dto.roundingRaw
             w.workStation = dto.workStation; w.travelMinutes = dto.travelMinutes
             w.bufferMinutes = dto.bufferMinutes
+            w.payslipAdjustmentFactor = dto.payslipAdjustmentFactor ?? 1
+            w.payslipAdjustmentSamples = dto.payslipAdjustmentSamples ?? 0
             context.insert(w)
             places[dto.id] = w
         }
@@ -341,10 +381,19 @@ final class SyncService: ObservableObject {
         for dto in payload.payslips {
             let record = PayslipRecord(
                 monthKey: dto.monthKey, workplaceName: dto.workplaceName,
-                photoData: nil, ocrText: dto.ocrText, netAmount: dto.netAmount,
+                photoData: dto.photoBase64.flatMap { Data(base64Encoded: $0) },
+                ocrText: dto.ocrText, netAmount: dto.netAmount,
                 grossAmount: dto.grossAmount, expectedAmount: dto.expectedAmount)
             record.id = dto.id
             record.createdAt = dto.createdAt
+            record.basicPay = dto.basicPay ?? 0
+            record.nightPay = dto.nightPay ?? 0
+            record.overtimePay = dto.overtimePay ?? 0
+            record.transportPay = dto.transportPay ?? 0
+            record.taxAmount = dto.taxAmount ?? 0
+            record.workHours = dto.workHours ?? 0
+            record.hourlyWageFound = dto.hourlyWageFound ?? 0
+            record.analysisJSON = dto.analysisJSON ?? "" 
             context.insert(record)
         }
         try context.save()
