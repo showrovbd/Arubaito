@@ -41,6 +41,7 @@ struct SettingsView: View {
     // Notification / API test tools.
     @AppStorage(TransitService.lastFetchKey) private var lastFetchData = Data()
     @State private var testWorkplaceID = ""
+    @State private var testShiftID = ""
     @State private var testingTrain = false
     @State private var trainTestResult: (success: Bool, text: String)?
     @State private var reminderTestResult: String?
@@ -402,6 +403,32 @@ struct SettingsView: View {
             ?? testableWorkplaces.first
     }
 
+    /// Next ~10 future shifts (any workplace with a work station),
+    /// soonest first. The test checks the selected one, so the
+    /// time shown always matches a shift the user can see —
+    /// previously it silently used the first workplace's next
+    /// shift, which could be a night shift days away.
+    private var testableShifts: [Shift] {
+        let now = Date()
+        return Array(shifts
+            .filter { shift in
+                !shift.isPaidLeave && shift.start > now
+                    && !(shift.workplace?.workStation
+                        .trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+            }
+            .sorted { $0.start < $1.start }
+            .prefix(10))
+    }
+
+    private var selectedTestShift: Shift? {
+        testableShifts.first { $0.id.uuidString == testShiftID }
+            ?? testableShifts.first
+    }
+
+    private static func shiftLabel(_ shift: Shift) -> String {
+        "\(testTime(shift.start)) · \(shift.displayName)"
+    }
+
     private var lastFetch: TransitService.LastFetch? {
         try? JSONDecoder().decode(TransitService.LastFetch.self,
                                   from: lastFetchData)
@@ -409,7 +436,10 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var notificationTestRows: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // Each control is its own Form row: bundling them in one
+        // VStack cell made the workplace Picker swallow taps meant
+        // for the buttons below it.
+        Group {
             Text(L.t("Test notifications & train API",
                      "নোটিফিকেশন ও ট্রেন API টেস্ট"))
                 .font(.subheadline.weight(.semibold))
@@ -433,7 +463,22 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            if testableWorkplaces.count > 1 {
+            if !testableShifts.isEmpty {
+                Picker(L.t("Test shift", "টেস্টের শিফট"),
+                       selection: $testShiftID) {
+                    ForEach(testableShifts) { shift in
+                        Text(Self.shiftLabel(shift))
+                            .tag(shift.id.uuidString)
+                    }
+                }
+                .pickerStyle(.menu)
+                .onAppear {
+                    if testShiftID.isEmpty,
+                       let first = testableShifts.first {
+                        testShiftID = first.id.uuidString
+                    }
+                }
+            } else if testableWorkplaces.count > 1 {
                 Picker(L.t("Test workplace", "টেস্টের কাজের জায়গা"),
                        selection: $testWorkplaceID) {
                     ForEach(testableWorkplaces) { place in
@@ -441,6 +486,7 @@ struct SettingsView: View {
                             .tag(place.id.uuidString)
                     }
                 }
+                .pickerStyle(.menu)
                 .onAppear {
                     if testWorkplaceID.isEmpty,
                        let first = testableWorkplaces.first {
@@ -462,6 +508,8 @@ struct SettingsView: View {
                 }
             }
             .disabled(testingTrain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
             if let trainTestResult {
                 Text(trainTestResult.text)
                     .font(.caption)
@@ -473,6 +521,8 @@ struct SettingsView: View {
             } label: {
                 Label(L.t("Test reminder", "রিমাইন্ডার টেস্ট"),
                       systemImage: "bell.badge")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             if let reminderTestResult {
                 Text(reminderTestResult)
@@ -487,14 +537,15 @@ struct SettingsView: View {
             } label: {
                 Label(L.t("Check scheduled reminders", "সেট করা রিমাইন্ডার দেখো"),
                       systemImage: "list.bullet.clipboard")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
         }
-        .padding(.vertical, 2)
     }
 
     private static func testTime(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d HH:mm"
+        formatter.dateFormat = "EEE MMM d HH:mm"
         return formatter.string(from: date)
     }
 
@@ -510,18 +561,18 @@ struct SettingsView: View {
                 "আগে উপরে বাসার স্টেশন বসাও।"))
             return
         }
-        guard let workplace = selectedTestWorkplace else {
+        let shift = selectedTestShift
+        guard let workplace = shift?.workplace ?? selectedTestWorkplace else {
             trainTestResult = (false, L.t(
                 "No workplace has a work station yet — set one in Workplaces.",
                 "কোনো কাজের জায়গায় স্টেশন বসানো নেই — Workplaces-এ বসাও।"))
             return
         }
         let now = Date()
-        let nextShift = shifts.first {
-            $0.workplace?.id == workplace.id && !$0.isPaidLeave
-                && $0.start > now.addingTimeInterval(30 * 60)
-        }
-        let arrival = nextShift?.start ?? now.addingTimeInterval(2 * 3600)
+        let arrival = shift?.start ?? now.addingTimeInterval(2 * 3600)
+        let shiftText = shift.map {
+            "Shift \(Self.testTime($0.start)) \($0.displayName): "
+        } ?? ""
         let workStation = workplace.workStation
             .trimmingCharacters(in: .whitespaces)
         let buffer = max(0, workplace.bufferMinutes)
@@ -547,17 +598,17 @@ struct SettingsView: View {
                     body: body, delaySeconds: 10,
                     userInfo: userInfo) { delivered in
                     trainTestResult = (true, L.t(
-                        "✓ \(body), arrive \(TransitService.hhmm(plan.arrival)). "
+                        "✓ \(shiftText)train \(TransitService.hhmm(plan.trainDeparture)) → arrive \(TransitService.hhmm(plan.arrival)). \(body). "
                             + (delivered
                                ? "Test notification coming in 10 seconds."
                                : "But notifications are off for Arubaito — turn them on in iOS Settings."),
-                        "✓ \(body), পৌঁছাবে \(TransitService.hhmm(plan.arrival))। "
+                        "✓ \(shiftText)ট্রেন \(TransitService.hhmm(plan.trainDeparture)) → পৌঁছাবে \(TransitService.hhmm(plan.arrival))। \(body)। "
                             + (delivered
                                ? "১০ সেকেন্ডে টেস্ট নোটিফিকেশন আসবে।"
                                : "কিন্তু Arubaito-র নোটিফিকেশন বন্ধ — iOS Settings থেকে চালু করো।")))
                 }
             case .failure(let error):
-                trainTestResult = (false, "✗ " + error.message)
+                trainTestResult = (false, "✗ " + shiftText + error.message)
             }
         }
     }
