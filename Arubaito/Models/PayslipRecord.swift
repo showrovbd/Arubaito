@@ -28,6 +28,14 @@ final class PayslipRecord {
     var hourlyWageFound: Double = 0
     /// JSON of the per-item analysis shown when saved.
     var analysisJSON: String = ""
+    /// Where the payslip photo is kept in the cloud:
+    /// "supabase" (compressed photo syncs in app_data) or
+    /// "drive" (photo uploaded to the user's Google Drive;
+    /// only metadata syncs through Supabase).
+    var storageLocationRaw: String = "supabase"
+    /// Google Drive file id/name when storageLocationRaw == "drive".
+    var driveFileID: String = ""
+    var driveFileName: String = ""
 
     init(monthKey: String, workplaceName: String, photoData: Data?,
          ocrText: String, netAmount: Double, grossAmount: Double,
@@ -44,4 +52,6 @@ final class PayslipRecord {
     }
 
     var difference: Double { netAmount - expectedAmount }
+
+    var isDriveStored: Bool { storageLocationRaw == "drive" }
 }
