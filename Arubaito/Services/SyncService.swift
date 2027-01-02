@@ -199,6 +199,10 @@ final class SyncService: ObservableObject {
         var transportPay: Double?; var taxAmount: Double?
         var workHours: Double?; var hourlyWageFound: Double?
         var analysisJSON: String?
+        // "supabase" | "drive"; optional for older payloads.
+        var storageLocationRaw: String?
+        var driveFileID: String?
+        var driveFileName: String?
     }
 
     /// Downscale + recompress a payslip photo for sync. Returns nil
@@ -277,12 +281,18 @@ final class SyncService: ObservableObject {
                        ocrText: p.ocrText, netAmount: p.netAmount,
                        grossAmount: p.grossAmount, expectedAmount: p.expectedAmount,
                        createdAt: p.createdAt,
-                       photoBase64: Self.compressedPhotoBase64(p.photoData),
+                       // Drive-stored photos stay in the user's
+                       // Drive; only metadata syncs here.
+                       photoBase64: p.isDriveStored
+                           ? nil : Self.compressedPhotoBase64(p.photoData),
                        basicPay: p.basicPay, nightPay: p.nightPay,
                        overtimePay: p.overtimePay, transportPay: p.transportPay,
                        taxAmount: p.taxAmount, workHours: p.workHours,
                        hourlyWageFound: p.hourlyWageFound,
-                       analysisJSON: p.analysisJSON)
+                       analysisJSON: p.analysisJSON,
+                       storageLocationRaw: p.storageLocationRaw,
+                       driveFileID: p.driveFileID,
+                       driveFileName: p.driveFileName)
         }
         payload.settings = Self.exportSettings()
         return payload
@@ -393,7 +403,10 @@ final class SyncService: ObservableObject {
             record.taxAmount = dto.taxAmount ?? 0
             record.workHours = dto.workHours ?? 0
             record.hourlyWageFound = dto.hourlyWageFound ?? 0
-            record.analysisJSON = dto.analysisJSON ?? "" 
+            record.analysisJSON = dto.analysisJSON ?? ""
+            record.storageLocationRaw = dto.storageLocationRaw ?? "supabase"
+            record.driveFileID = dto.driveFileID ?? ""
+            record.driveFileName = dto.driveFileName ?? ""
             context.insert(record)
         }
         try context.save()

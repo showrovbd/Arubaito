@@ -19,6 +19,11 @@ final class AuthService: NSObject, ObservableObject {
         var expiresAt: Date
         var userID: String?
         var email: String?
+        // Google provider token from the OAuth callback, used only
+        // for Drive payslip uploads (drive.file scope). Optional so
+        // sessions saved by older builds still decode.
+        var providerToken: String?
+        var providerRefreshToken: String?
     }
 
     private(set) var session: Session?
@@ -54,7 +59,13 @@ final class AuthService: NSObject, ObservableObject {
             resolvingAgainstBaseURL: false)
         components?.queryItems = [
             URLQueryItem(name: "provider", value: "google"),
-            URLQueryItem(name: "redirect_to", value: "arubaito://auth-callback")
+            URLQueryItem(name: "redirect_to", value: "arubaito://auth-callback"),
+            // drive.file: the app can only see files it created
+            // itself (payslip photos). Requires the Drive API +
+            // this scope on the Google consent screen; see
+            // GoogleDriveService for the console checklist.
+            URLQueryItem(name: "scopes",
+                         value: "https://www.googleapis.com/auth/drive.file")
         ]
         guard let url = components?.url else { return }
         statusText = "Opening Google sign-in…"
@@ -94,7 +105,9 @@ final class AuthService: NSObject, ObservableObject {
         let expiresIn = Double(items["expires_in"] ?? "") ?? 3600
         return Session(accessToken: access, refreshToken: refresh,
                        expiresAt: Date().addingTimeInterval(expiresIn),
-                       userID: nil, email: nil)
+                       userID: nil, email: nil,
+                       providerToken: items["provider_token"],
+                       providerRefreshToken: items["provider_refresh_token"])
     }
 
     private func completeSignIn(_ newSession: Session) async {
@@ -155,7 +168,12 @@ final class AuthService: NSObject, ObservableObject {
                 refreshToken: decoded.refresh_token ?? current.refreshToken,
                 expiresAt: Date().addingTimeInterval(decoded.expires_in ?? 3600),
                 userID: decoded.user?.id ?? current.userID,
-                email: decoded.user?.email ?? current.email)
+                email: decoded.user?.email ?? current.email,
+                // Supabase refresh does not renew the Google
+                // provider token; keep the old one (Drive calls
+                // surface a re-login message when it expires).
+                providerToken: current.providerToken,
+                providerRefreshToken: current.providerRefreshToken)
             persist()
             return true
         } catch {
@@ -175,6 +193,16 @@ final class AuthService: NSObject, ObservableObject {
             session?.userID = user.id
             session?.email = user.email
         } catch {}
+    }
+
+    /// Google access token for Drive uploads, if the current
+    /// sign-in granted the drive.file scope. Nil for sessions
+    /// created before that scope was requested — the user signs
+    /// out and back in once to grant it.
+    var googleAccessToken: String? {
+        guard let token = session?.providerToken, !token.isEmpty
+        else { return nil }
+        return token
     }
 
     func currentUserID() async -> String? {
